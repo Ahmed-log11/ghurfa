@@ -1,2 +1,1 @@
-product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by
-p_0001,Oak bed frame 160,bed,Store A,160,200,110,4900,https://,p_0001.jpg,"modern_najdi;light_oak",Ahmed
+product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by,verified,notes,room_type,seats,image_url
