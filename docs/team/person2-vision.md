@@ -25,6 +25,12 @@
 - [ ] CLIP similarity check against the product photo; flag low scores for manual review
 - [ ] Fallback for bad models: second photo angle, paid API, or a sized box with the product image
 
+## Start here
+1. Copy `backend/nodes/_template.py` to your node file and follow the 6 steps at its top.
+2. Add your node id and the Room fields it writes to `FIELD_OWNERS` in `backend/graph/state.py` (shared file: through a PR).
+3. Declare tools with `@tool(...)` from `backend/tools/registry.py`. LLM prompts go in `backend/prompts/<node>.md`.
+4. Test against `data/rooms/sample_room.json` and `data/catalog/mock_products.csv` (copy `backend/tests/test_template.py`).
+
 ## Your files
 | File | What goes in it |
 | --- | --- |

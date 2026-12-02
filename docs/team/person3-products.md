@@ -20,10 +20,17 @@
 - [ ] Total vs limit
 - [ ] Cheaper alternatives in the same style that fit the same space
 - [ ] Writes `budget`
+- [ ] Define the shape of `budget.suggestions` in `docs/API.md` (it is open in `room.py` for now)
 
 ### 4. Optional, only if time: preference model
 - [ ] Pairwise model trained on users' picks (CLIP embeddings → logistic regression or LightGBM)
 - [ ] Report accuracy on held-out picks vs a random baseline
+
+## Start here
+1. Copy `backend/nodes/_template.py` to your node file and follow the 6 steps at its top.
+2. Add your node id and the Room fields it writes to `FIELD_OWNERS` in `backend/graph/state.py` (shared file: through a PR).
+3. Declare tools with `@tool(...)` from `backend/tools/registry.py`. LLM prompts go in `backend/prompts/<node>.md`.
+4. Test against `data/rooms/sample_room.json` and `data/catalog/mock_products.csv` (copy `backend/tests/test_template.py`).
 
 ## Your files
 | File | What goes in it |

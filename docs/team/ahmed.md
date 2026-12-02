@@ -4,18 +4,18 @@
 
 ## You own
 ### 1. LangGraph structure (first priority)
-- [ ] Room state as Pydantic models (`backend/schemas/room.py`), matching `docs/API.md`
-- [ ] Node template: one working example node others copy (inputs, outputs, prompt location, tools, event emitting)
-- [ ] Tool registry: one way to declare a tool (name, description, input/output schema) so agents can call it
+- [x] Room state as Pydantic models (`backend/schemas/room.py`), matching `docs/API.md`
+- [x] Node template: one working example node others copy (inputs, outputs, prompt location, tools, event emitting)
+- [x] Tool registry: one way to declare a tool (name, description, input/output schema) so agents can call it
 - [ ] The graph: order of nodes, when control returns to the Coordinator, error paths
-- [ ] Event streaming to screen 5 (SSE `step` / `done` events)
+- [ ] Event streaming to screen 5 (SSE `step` / `done` events). Event models done (`events.py`); graph streaming still to do. Raghad's `/design` route sends them
 - [ ] Guardrails layer: number check against catalog and state, confirm-before-change, injection handling, schema validation, retry limits
 - [ ] Assist mode: `/assist` endpoint, same Coordinator with screen context and per-screen tools
 
 ### 2. Backend
-- [ ] FastAPI app, routes from `docs/API.md` (stubs first, returning mock data)
-- [ ] Docker Compose: API + Postgres (pgvector)
-- [ ] Mock data: `data/rooms/sample_room.json` and 10 mock products, so others can start immediately
+- [x] FastAPI app, routes from `docs/API.md` (stubs first, returning mock data)
+- [x] Docker Compose: API + Postgres (pgvector)
+- [x] Mock data: `data/rooms/sample_room.json` and 10 mock products, so others can start immediately
 
 ### 3. Taste input
 - [ ] Palette picker: curated presets + custom colors → `style_dna.palette`, `warmth`
@@ -52,6 +52,8 @@
 | `backend/db/init.sql` | Enables the pgvector extension |
 | `backend/requirements.txt`, `.dockerignore` | Python dependencies, Docker build excludes |
 | `backend/tests/test_events.py`, `test_registry.py` | Tests for events and the tool registry |
+| `backend/graph/prompts.py`, `backend/prompts/*.md` | Loading node prompts; user text wrapped as data |
+| `backend/tests/test_state.py`, `test_template.py` | Tests for field ownership and the example node |
 
 ## Files are a starting point, not a rule
 The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.
@@ -72,7 +74,7 @@ If you change your files, update the "Your files" table above so the docs stay t
 - Reads: everything (the graph passes state between nodes)
 
 ## Depends on
-- Nobody to start. Everyone depends on you for the schema, node template and mock data, so ship those first.
+- Nobody to start. Schema, node template and mock data are shipped, so the team is unblocked.
 
 ## Done means
 - One mock room runs through the whole graph end to end and streams events

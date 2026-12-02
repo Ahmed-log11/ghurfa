@@ -39,6 +39,8 @@ backend/
   nodes/          one file per node (coordinator, stylist, room_scout, render, ...)
   tools/          deterministic tools (solver, matching, budget, detection wrappers)
   schemas/        Pydantic models (Room state, API requests/responses)
+  prompts/        one LLM prompt per node (<node>.md)
+  db/             Postgres init (pgvector)
   tests/
 frontend/         Next.js app (screens 1–7, 3D viewer)
 ml/
@@ -50,6 +52,7 @@ data/
   rooms/          sample rooms and photos for testing
 docs/
   API.md          endpoints, Room state schema, events
+  CATALOG.md      how to collect catalog products (IDs, columns, images)
   team/           one file per person
 ```
 
@@ -63,11 +66,26 @@ docs/
 7. **Files are a starting point.** Add, rename, split or delete files in your own area freely. Changes to shared parts (`backend/schemas/room.py`, `docs/API.md`, `backend/graph/`, or someone else's files) are agreed first and go through review.
 
 ## Shared work (everyone)
-- Catalog: ~60 products each (photo, W × D × H, price, link, category, store) in `data/catalog/products.csv`
+- Catalog: ~60 products each, collected in the shared Google Sheet following `docs/CATALOG.md`, then exported to `data/catalog/products.csv`
 - Room photos: your own room and family rooms, no people in the shots
 - User testing: bring 3–5 testers each
 - Screens: designed together, code generated with Claude, each person wires their own screens
 - Demo and pitch: each person presents their part
 
 ## Running locally
-_To be added once the backend skeleton is in place (Docker Compose: API + Postgres)._
+**Python only (enough for nodes, tools and tests):**
+```bash
+python -m venv .venv
+.venv\Scripts\activate            # Mac/Linux: source .venv/bin/activate
+pip install -r backend/requirements.txt
+pytest backend/tests
+uvicorn backend.app.main:app --reload   # API at http://localhost:8000/docs
+```
+
+**Full stack (API + Postgres with pgvector):** start Docker Desktop, then
+```bash
+docker compose up --build
+```
+Rooms are kept in memory for now; Postgres runs but is not wired in yet.
+
+**Making a node:** copy `backend/nodes/_template.py` and follow the steps at its top.

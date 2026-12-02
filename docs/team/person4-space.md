@@ -25,7 +25,15 @@
 
 ### 3. Catalog quality
 - [ ] Owns `data/catalog/products.csv`: every product has W × D × H, price, link, category, store
+- [ ] Validation script from `docs/CATALOG.md` section 6 (IDs in range, allowed values, size limits per category, every row has an image)
+- [ ] Export the Google Sheet to `products.csv` (14 columns from `docs/CATALOG.md`)
 - [ ] Spot-checks sizes and prices against the store pages
+
+## Start here
+1. Copy `backend/nodes/_template.py` to your node file and follow the 6 steps at its top.
+2. Add your node id and the Room fields it writes to `FIELD_OWNERS` in `backend/graph/state.py` (shared file: through a PR).
+3. Declare tools with `@tool(...)` from `backend/tools/registry.py`. LLM prompts go in `backend/prompts/<node>.md`.
+4. Test against `data/rooms/sample_room.json` and `data/catalog/mock_products.csv` (copy `backend/tests/test_template.py`).
 
 ## Your files
 | File | What goes in it |
@@ -34,7 +42,7 @@
 | `backend/tools/solver/placement.py` | Layout search, "does not fit" requests |
 | `backend/nodes/coordinator.py` | Coordinator agent |
 | `backend/nodes/intake_questions.py` | Fixed question set and parsing |
-| `backend/app/routes/design.py` | Intake, design (SSE), edit and confirm endpoints |
+| `backend/app/routes/design.py` | Intake, design (SSE), edit and confirm endpoints. The SSE stream sends the `events` from Ahmed's graph (`backend/graph/events.py`) |
 | `data/catalog/products.csv` | You own catalog quality |
 | `backend/tests/test_solver.py`, `test_coordinator.py` | Your tests |
 

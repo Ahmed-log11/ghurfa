@@ -156,7 +156,7 @@ Response: updated `style_dna`.
 | Method | Path | Does | Owner |
 | --- | --- | --- | --- |
 | `POST` | `/rooms/{id}/intake` | Save intake answers | Person 4 |
-| `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Ahmed |
+| `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Person 4 (route), Ahmed (graph + events) |
 | `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
 | `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
 | `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Person 3 |
@@ -204,6 +204,7 @@ data: {"room_id": "room_01", "all_rules_pass": true}
 ```
 
 Every node must emit at least one `step` event. Keep `text` under 140 characters, in the user's language.
+`node` is the node id from `FIELD_OWNERS` in `backend/graph/state.py` (e.g. `room_scout`, `stylist`, `solver`); `label` is the name the user sees.
 
 ---
 
