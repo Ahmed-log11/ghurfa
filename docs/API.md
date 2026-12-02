@@ -38,7 +38,7 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
     "notes": "free text from the user"
   },
   "style_dna": {
-    "styles": {"modern_najdi": 0.52, "warm_minimal": 0.32, "classic_gulf": 0.16},
+    "styles": {"modern_najdi": 0.52, "warm_modern": 0.32, "classic_gulf": 0.16},
     "palette": ["#E8DCC8", "#B85C38", "#8A5A3C", "#3E3A33"],
     "materials": ["light oak", "linen", "brass"],
     "density": 0.38,
@@ -81,6 +81,22 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 | `items` (positions), `checks` | Solver (Person 4) |
 | `budget` | Budget tool (Person 3) |
 | `renders` | Render node (Person 2) |
+
+### Coordinates
+- Origin (0, 0) is the **north-west corner** of the room, seen from above.
+- `x` runs west → east along `room.width_cm`; `y` runs north → south along `room.length_cm`.
+- An item's `x_cm` / `y_cm` is the **centre** of its footprint. `x_cm`, `y_cm` and `rotation_deg` are `null` until the Solver places the item.
+- `rotation_deg` is clockwise, seen from above. At `0` the item's width runs along `x` and its depth along `y`.
+- An opening's `offset_cm` is measured from the wall end nearest the origin: north and south walls from the west end, east and west walls from the north end.
+
+### Allowed values
+| Field | Values |
+| --- | --- |
+| `room.type` | `bedroom`, `majlis` |
+| `photos[].wall`, `openings[].wall` | `north`, `east`, `south`, `west` |
+| `openings[].kind` | `door`, `window`, `ac` |
+| `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat` (same as `docs/CATALOG.md`) |
+| `style_dna.styles` keys | `modern_najdi`, `minimal`, `classic_gulf`, `japandi`, `contemporary`, `warm_modern`, `scandinavian` (same as catalog `style_tags`); weights sum to 1 |
 
 ---
 
