@@ -1,4 +1,197 @@
 {
-  "_owner": "Ahmed",
-  "_purpose": "Mock Room state for testing every node before the real parts exist. Fill it from the example in docs/API.md."
+  "id": "room_01",
+  "room": {
+    "type": "bedroom",
+    "width_cm": 420,
+    "length_cm": 380,
+    "height_cm": 300,
+    "qibla_deg": 247
+  },
+  "photos": [
+    {
+      "id": "ph_1",
+      "url": "/uploads/room_01/ph_1.jpg",
+      "wall": "north"
+    }
+  ],
+  "openings": [
+    {
+      "kind": "door",
+      "wall": "south",
+      "offset_cm": 40,
+      "width_cm": 90,
+      "confidence": 0.97,
+      "confirmed": true
+    },
+    {
+      "kind": "window",
+      "wall": "east",
+      "offset_cm": 120,
+      "width_cm": 150,
+      "confidence": 0.93,
+      "confirmed": true
+    },
+    {
+      "kind": "ac",
+      "wall": "north",
+      "offset_cm": 300,
+      "width_cm": 100,
+      "confidence": 0.64,
+      "confirmed": false
+    }
+  ],
+  "intake": {
+    "users": "couple",
+    "budget_sar": 15000,
+    "keep_items": [],
+    "prayer_area": true,
+    "majlis_layout": null,
+    "guest_count": null,
+    "priorities": [
+      "storage"
+    ],
+    "notes": "free text from the user"
+  },
+  "style_dna": {
+    "styles": {
+      "modern_najdi": 0.52,
+      "warm_modern": 0.32,
+      "classic_gulf": 0.16
+    },
+    "palette": [
+      "#E8DCC8",
+      "#B85C38",
+      "#8A5A3C",
+      "#3E3A33"
+    ],
+    "materials": [
+      "light oak",
+      "linen",
+      "brass"
+    ],
+    "density": 0.38,
+    "warmth": 0.72,
+    "embedding_id": "emb_room_01"
+  },
+  "items": [
+    {
+      "product_id": "p_0001",
+      "category": "bed",
+      "x_cm": 200,
+      "y_cm": 111,
+      "rotation_deg": 0,
+      "w_cm": 168,
+      "d_cm": 212,
+      "h_cm": 105,
+      "price_sar": 3299,
+      "reason": "Light oak matches the palette; headboard on the north wall, away from the window"
+    },
+    {
+      "product_id": "p_0003",
+      "category": "nightstand",
+      "x_cm": 88.5,
+      "y_cm": 25,
+      "rotation_deg": 0,
+      "w_cm": 45,
+      "d_cm": 40,
+      "h_cm": 55,
+      "price_sar": 349,
+      "reason": "Matching oak nightstand, left of the bed"
+    },
+    {
+      "product_id": "p_0003",
+      "category": "nightstand",
+      "x_cm": 311.5,
+      "y_cm": 25,
+      "rotation_deg": 0,
+      "w_cm": 45,
+      "d_cm": 40,
+      "h_cm": 55,
+      "price_sar": 349,
+      "reason": "Matching oak nightstand, right of the bed"
+    },
+    {
+      "product_id": "p_0002",
+      "category": "wardrobe",
+      "x_cm": 350,
+      "y_cm": 346,
+      "rotation_deg": 180,
+      "w_cm": 120,
+      "d_cm": 58,
+      "h_cm": 201,
+      "price_sar": 1450,
+      "reason": "Storage priority; on the south wall, clear of the door swing"
+    },
+    {
+      "product_id": "p_0006",
+      "category": "rug",
+      "x_cm": 200,
+      "y_cm": 150,
+      "rotation_deg": 90,
+      "w_cm": 200,
+      "d_cm": 290,
+      "h_cm": 1,
+      "price_sar": 1199,
+      "reason": "Warm beige wool under the bed softens the room"
+    },
+    {
+      "product_id": "p_0007",
+      "category": "lighting",
+      "x_cm": 395,
+      "y_cm": 30,
+      "rotation_deg": 0,
+      "w_cm": 40,
+      "d_cm": 40,
+      "h_cm": 160,
+      "price_sar": 449,
+      "reason": "Brass accent in the north-east corner for evening light"
+    },
+    {
+      "product_id": "p_0010",
+      "category": "prayer_mat",
+      "x_cm": 205,
+      "y_cm": 310,
+      "rotation_deg": 247,
+      "w_cm": 70,
+      "d_cm": 120,
+      "h_cm": 1,
+      "price_sar": 149,
+      "reason": "Prayer area requested; open floor between bed and wardrobe, turned to the qibla"
+    }
+  ],
+  "checks": {
+    "all_rules_pass": true,
+    "failed": [],
+    "rules": [
+      {
+        "id": "walkway_min_60",
+        "pass": true
+      },
+      {
+        "id": "door_swing_clear",
+        "pass": true
+      },
+      {
+        "id": "bed_not_under_window",
+        "pass": true
+      },
+      {
+        "id": "prayer_faces_qibla",
+        "pass": true
+      }
+    ]
+  },
+  "budget": {
+    "total_sar": 7244,
+    "limit_sar": 15000,
+    "suggestions": []
+  },
+  "renders": [
+    {
+      "id": "r_1",
+      "url": "/renders/room_01/r_1.png",
+      "source_photo": "ph_1",
+      "verified": true
+    }
+  ]
 }

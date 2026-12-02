@@ -1,1 +1,11 @@
-product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by
+product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by,verified,notes
+p_0001,Light oak bed frame 160x200,bed,Home Centre,168,212,105,3299,https://www.homecentre.com/sa/en/,p_0001.jpg,modern_najdi;warm_modern,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0002,2-door wardrobe oak and white,wardrobe,IKEA,120,58,201,1450,https://www.ikea.com/sa/en/,p_0002.jpg,minimal;scandinavian,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0003,Oak nightstand with drawer,nightstand,IKEA,45,40,55,349,https://www.ikea.com/sa/en/,p_0003.jpg,japandi;scandinavian,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0004,3-seater linen sofa,sofa,Home Centre,210,88,82,2999,https://www.homecentre.com/sa/en/,p_0004.jpg,contemporary;warm_modern,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0005,Round oak coffee table,table,Pan Home,90,90,42,899,https://www.panemirates.com/,p_0005.jpg,japandi;minimal,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0006,Beige wool rug 200x290,rug,Homes R Us,200,290,1,1199,https://www.homesrus.com/,p_0006.jpg,modern_najdi;classic_gulf,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0007,Brass floor lamp,lighting,Home Centre,40,40,160,449,https://www.homecentre.com/sa/en/,p_0007.jpg,warm_modern;contemporary,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0008,Terracotta ceramic vase set,decor,ABYAT,25,25,40,129,https://www.abyat.com/,p_0008.jpg,modern_najdi,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0009,Upholstered desk chair,desk_chair,IKEA,55,56,85,599,https://www.ikea.com/sa/en/,p_0009.jpg,minimal;scandinavian,Ahmed,TRUE,"Mock product for tests, not a real SKU"
+p_0010,Velvet prayer mat,prayer_mat,ABYAT,70,120,1,149,https://www.abyat.com/,p_0010.jpg,classic_gulf,Ahmed,TRUE,"Mock product for tests, not a real SKU"

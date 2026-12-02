@@ -140,6 +140,18 @@ or custom colors:
 ```
 Response: updated `style_dna`.
 
+`POST /taste/inspiration` (multipart, one or more images) response:
+```json
+{"image_ids": ["insp_1", "insp_2"], "style_dna": { ... }}
+```
+
+`POST /taste/pick` request (one this-or-that choice), response: updated `style_dna`:
+```json
+{"pair_id": "pair_03", "chosen": "a"}
+```
+
+`GET /taste` response: the current `style_dna`, or `null` if there is none yet.
+
 ### Design
 | Method | Path | Does | Owner |
 | --- | --- | --- | --- |
@@ -168,6 +180,11 @@ Changes are applied only after the user confirms: `POST /rooms/{id}/edit/confirm
 ```json
 {"room_id": "room_01", "screen": "openings", "message": "I can't find the AC in my photo"}
 ```
+Response:
+```json
+{"reply": "The AC is usually high on the wall. Add a photo of the north wall and I will check again."}
+```
+The assistant only answers. Any change to the design goes through `/rooms/{id}/edit` and needs the user's confirmation.
 
 ---
 
@@ -203,6 +220,8 @@ Every node must emit at least one `step` event. Keep `text` under 140 characters
 | `no_fit` | Solver found no valid layout |
 | `over_budget` | No combination fits the budget |
 | `off_topic` | Assistant request outside the app's scope |
+| `room_not_found` | No room with that id |
+| `invalid_request` | Request body fails validation for any other reason |
 
 ---
 

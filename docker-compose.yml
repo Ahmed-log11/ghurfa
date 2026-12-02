@@ -1,4 +1,45 @@
 # docker-compose.yml
 # Owner: Ahmed
 # Purpose: run the API and Postgres (pgvector) the same way on every laptop.
-# Stub only: services to be added.
+#
+#   docker compose up --build
+#   API:  http://localhost:8000/docs
+#   DB:   localhost:5432  (user/password/db from .env, defaults below)
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
+    ports:
+      - "8000:8000"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER:-ghurfa}:${POSTGRES_PASSWORD:-ghurfa}@db:5432/${POSTGRES_DB:-ghurfa}
+    volumes:
+      # Live code reload while developing.
+      - ./backend:/app/backend
+      - ./data:/app/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  db:
+    image: pgvector/pgvector:pg16
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-ghurfa}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ghurfa}
+      POSTGRES_DB: ${POSTGRES_DB:-ghurfa}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./backend/db/init.sql:/docker-entrypoint-initdb.d/01_init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  pgdata:

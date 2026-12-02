@@ -47,6 +47,11 @@
 | `data/rooms/sample_room.json` | Mock room (fill from the example in `docs/API.md`) |
 | `data/catalog/mock_products.csv` | 10 mock products |
 | `backend/tests/test_taste.py`, `test_guardrails.py`, `test_graph_end_to_end.py` | Your tests |
+| `backend/app/errors.py` | Error format and error codes |
+| `backend/app/store.py` | Temporary in-memory room store (until Postgres) |
+| `backend/db/init.sql` | Enables the pgvector extension |
+| `backend/requirements.txt`, `.dockerignore` | Python dependencies, Docker build excludes |
+| `backend/tests/test_events.py`, `test_registry.py` | Tests for events and the tool registry |
 
 ## Files are a starting point, not a rule
 The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.

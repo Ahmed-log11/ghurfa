@@ -1,0 +1,10 @@
+.git
+.env
+**/__pycache__
+**/*.pyc
+.venv
+frontend
+node_modules
+ml
+data/catalog/models
+data/catalog/images
