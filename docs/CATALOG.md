@@ -74,6 +74,9 @@
 | `added_by` | اسمك، من القائمة | `Ahmed` |
 | `verified` | علّمه بعد ما تراجع الصف | ✓ |
 | `notes` | أي ملاحظة (اختياري) | `المقاس من الكتالوج PDF` |
+| `room_type` | يناسب أي غرفة: `bedroom` أو `majlis` أو `both` | `bedroom` |
+| `seats` | عدد المقاعد، للكنب وجلسات المجلس بس (غيرها اتركه فاضي) | `3` |
+| `image_url` | رابط الصورة الرئيسية في موقع المتجر | `https://www.ikea.com/sa/...jpg` |
 
 **وسوم الستايل المسموحة (فقط هذي):**
 `modern_najdi` · `minimal` · `classic_gulf` · `japandi` · `contemporary` · `warm_modern` · `scandinavian`
@@ -83,7 +86,7 @@
 2. **مقاس المنتج نفسه، مو مقاس الكرتون.** بعض المواقع تعرض مقاس التغليف.
 3. **الترتيب دائمًا: عرض، عمق، ارتفاع.** لو الموقع بالإنش، اضرب في 2.54.
 4. **السعر الأصلي** مو سعر الخصم المؤقت.
-5. **ولا خانة فاضية** إلا `notes`.
+5. **ولا خانة فاضية** إلا `notes`، و `seats` لغير الكنب.
 6. **ولا منتج مكرر.**
 
 ---
@@ -154,8 +157,8 @@ My details:
 - added_by: [my name]
 
 Output I need:
-1. A CSV with exactly these 14 columns in this order:
-   product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by,verified,notes
+1. A CSV with exactly these 17 columns in this order:
+   product_id,name,category,store,width_cm,depth_cm,height_cm,price_sar,url,image_file,style_tags,added_by,verified,notes,room_type,seats,image_url
 2. For every product, the URL of the main image (plain background, at least 512 px), plus up to 3 extra angle URLs if they exist.
 3. Image file names following: p_XXXX.jpg (main), p_XXXX_b.jpg, p_XXXX_c.jpg, p_XXXX_d.jpg (extra angles).
 
@@ -165,6 +168,7 @@ Rules:
 - style_tags: one or two of: modern_najdi, minimal, classic_gulf, japandi, contemporary, warm_modern, scandinavian, separated by ;
 - Quota: bed 6, wardrobe 5, nightstand 5, sofa 10, table 6, rug 6, lighting 6, decor 8, desk_chair 5, prayer_mat 3.
 - price_sar is the regular price, number only.
+- room_type: bedroom, majlis or both. seats: number of seats for sofa only, empty for everything else. image_url: URL of the main image.
 - Leave verified as FALSE. I will check each row myself.
 - If you are not sure about a value, leave the row out and tell me why instead of guessing.
 ```
@@ -176,7 +180,7 @@ Rules:
 ## 6. الفحص قبل الاستخدام (مسؤولية الشخص 4)
 
 سكريبت يفحص الكتالوج كامل:
-- [ ] كل الأعمدة موجودة، وما فيه خانة فاضية إلا `notes`
+- [ ] كل الأعمدة الـ 17 موجودة، وما فيه خانة فاضية إلا `notes` و `seats` لغير الكنب
 - [ ] `product_id` ما يتكرر، وضمن نطاق صاحبه
 - [ ] `category` و `style_tags` من القوائم المسموحة
 - [ ] المقاسات منطقية حسب الفئة (الجدول تحت)

@@ -26,7 +26,7 @@
 ### 3. Catalog quality
 - [ ] Owns `data/catalog/products.csv`: every product has W × D × H, price, link, category, store
 - [ ] Validation script from `docs/CATALOG.md` section 6 (IDs in range, allowed values, size limits per category, every row has an image)
-- [ ] Export the Google Sheet to `products.csv` (14 columns from `docs/CATALOG.md`)
+- [ ] Export the Google Sheet to `products.csv` (17 columns from `docs/CATALOG.md`)
 - [ ] Spot-checks sizes and prices against the store pages
 
 ## Start here
