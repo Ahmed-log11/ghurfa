@@ -5,7 +5,7 @@
 ## You own
 ### 1. Product matching (tool)
 - [ ] Embed every catalog product with CLIP (image + text)
-- [ ] Filter in this order: fits the room (size limits from the Solver), within budget, close to the Style DNA
+- [ ] Filter in this order: right room type (catalog `room_type` matches `room.type`, or `both`), fits the room (size limits from the Solver), within budget, close to the Style DNA
 - [ ] Score the whole room together, so items match each other, not just the user
 - [ ] Return a ranked shortlist per category (bed, wardrobe, rug, ...)
 
