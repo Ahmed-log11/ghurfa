@@ -1,0 +1,4 @@
+# docker-compose.yml
+# Owner: Ahmed
+# Purpose: run the API and Postgres (pgvector) the same way on every laptop.
+# Stub only: services to be added.

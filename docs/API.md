@@ -1,0 +1,198 @@
+# API and Room state
+
+Base URL (local): `http://localhost:8000/api`
+All requests and responses are JSON unless noted. All lengths are in **centimetres**, all prices in **SAR**.
+
+---
+
+## 1. Room state (the shared contract)
+
+Every node reads this object and writes **only its own fields**. It is a Pydantic model in `backend/schemas/room.py`.
+
+```json
+{
+  "id": "room_01",
+  "room": {
+    "type": "bedroom",
+    "width_cm": 420,
+    "length_cm": 380,
+    "height_cm": 300,
+    "qibla_deg": 247
+  },
+  "photos": [
+    {"id": "ph_1", "url": "/uploads/room_01/ph_1.jpg", "wall": "north"}
+  ],
+  "openings": [
+    {"kind": "door", "wall": "south", "offset_cm": 40, "width_cm": 90, "confidence": 0.97, "confirmed": true},
+    {"kind": "window", "wall": "east", "offset_cm": 120, "width_cm": 150, "confidence": 0.93, "confirmed": true},
+    {"kind": "ac", "wall": "north", "offset_cm": 300, "width_cm": 100, "confidence": 0.64, "confirmed": false}
+  ],
+  "intake": {
+    "users": "couple",
+    "budget_sar": 15000,
+    "keep_items": [],
+    "prayer_area": true,
+    "majlis_layout": null,
+    "guest_count": null,
+    "priorities": ["storage"],
+    "notes": "free text from the user"
+  },
+  "style_dna": {
+    "styles": {"modern_najdi": 0.52, "warm_minimal": 0.32, "classic_gulf": 0.16},
+    "palette": ["#E8DCC8", "#B85C38", "#8A5A3C", "#3E3A33"],
+    "materials": ["light oak", "linen", "brass"],
+    "density": 0.38,
+    "warmth": 0.72,
+    "embedding_id": "emb_room_01"
+  },
+  "items": [
+    {
+      "product_id": "p_0142",
+      "category": "bed",
+      "x_cm": 210, "y_cm": 100, "rotation_deg": 0,
+      "w_cm": 160, "d_cm": 200, "h_cm": 110,
+      "price_sar": 4900,
+      "reason": "Light oak matches the palette; fits 124 cm from the window wall"
+    }
+  ],
+  "checks": {
+    "all_rules_pass": true,
+    "failed": [],
+    "rules": [
+      {"id": "walkway_min_60", "pass": true},
+      {"id": "door_swing_clear", "pass": true},
+      {"id": "bed_not_under_window", "pass": true},
+      {"id": "prayer_faces_qibla", "pass": true}
+    ]
+  },
+  "budget": {"total_sar": 14480, "limit_sar": 15000, "suggestions": []},
+  "renders": [{"id": "r_1", "url": "/renders/room_01/r_1.png", "source_photo": "ph_1", "verified": true}]
+}
+```
+
+### Who writes what
+| Field | Written by |
+| --- | --- |
+| `room`, `photos` | Room setup screen (Person 2 wires it) |
+| `openings` | Room scout node (Person 2); user confirms on screen 2 |
+| `style_dna` | Taste tools (Ahmed) |
+| `intake` | Coordinator (Person 4) |
+| `items` (selection) | Stylist (Person 3) |
+| `items` (positions), `checks` | Solver (Person 4) |
+| `budget` | Budget tool (Person 3) |
+| `renders` | Render node (Person 2) |
+
+---
+
+## 2. Endpoints
+
+### Rooms
+| Method | Path | Does | Owner |
+| --- | --- | --- | --- |
+| `POST` | `/rooms` | Create a room from type and dimensions | Ahmed |
+| `GET` | `/rooms/{id}` | Get the full Room state | Ahmed |
+| `POST` | `/rooms/{id}/photos` | Upload photos (multipart); runs opening detection | Person 2 |
+| `PATCH` | `/rooms/{id}/openings` | User confirms or moves openings | Person 2 |
+
+`POST /rooms` request:
+```json
+{"type": "bedroom", "width_cm": 420, "length_cm": 380, "height_cm": 300, "lat": 24.71, "lng": 46.67}
+```
+Response: the new Room state (`qibla_deg` computed from lat/lng).
+
+`POST /rooms/{id}/photos` response:
+```json
+{"openings": [ ... ], "needs_more_photos": false, "message": null}
+```
+If confidence is too low: `"needs_more_photos": true, "message": "Please add a photo of the west wall"`.
+
+### Taste
+| Method | Path | Does | Owner |
+| --- | --- | --- | --- |
+| `POST` | `/rooms/{id}/taste/palette` | Save a chosen or custom palette | Ahmed |
+| `POST` | `/rooms/{id}/taste/inspiration` | Upload inspiration images (Pinterest screenshots, photos) | Ahmed |
+| `POST` | `/rooms/{id}/taste/pick` | One this-or-that pick (optional game) | Ahmed |
+| `GET` | `/rooms/{id}/taste` | Current Style DNA | Ahmed |
+
+`POST /taste/palette` request, either a preset:
+```json
+{"preset_id": "warm_najdi"}
+```
+or custom colors:
+```json
+{"colors": ["#E8DCC8", "#B85C38"]}
+```
+Response: updated `style_dna`.
+
+### Design
+| Method | Path | Does | Owner |
+| --- | --- | --- | --- |
+| `POST` | `/rooms/{id}/intake` | Save intake answers | Person 4 |
+| `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Ahmed |
+| `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
+| `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
+| `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Person 3 |
+| `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Person 3 |
+| `POST` | `/assist` | Side assistant on any screen | Ahmed |
+
+`POST /rooms/{id}/edit` request and response:
+```json
+{"message": "Move the bed to the window wall"}
+```
+```json
+{
+  "reply": "It fits, but the headboard would sit under the window. I kept it and widened the walkway to 124 cm. Want to compare both?",
+  "proposed_changes": [{"op": "move", "product_id": "p_0142", "x_cm": 210, "y_cm": 100}],
+  "requires_confirmation": true
+}
+```
+Changes are applied only after the user confirms: `POST /rooms/{id}/edit/confirm` with `{"accept": true}`.
+
+`POST /assist` request:
+```json
+{"room_id": "room_01", "screen": "openings", "message": "I can't find the AC in my photo"}
+```
+
+---
+
+## 3. Live events (screen 5, "The team at work")
+
+`POST /rooms/{id}/design` returns `text/event-stream`. Each node emits short events:
+
+```
+event: step
+data: {"node": "room_scout", "label": "Room scout", "text": "Door on the south wall, window on the east wall."}
+
+event: step
+data: {"node": "solver", "label": "Coordinator", "text": "The 200 cm bench does not fit. Asking the Stylist for under 160 cm."}
+
+event: done
+data: {"room_id": "room_01", "all_rules_pass": true}
+```
+
+Every node must emit at least one `step` event. Keep `text` under 140 characters, in the user's language.
+
+---
+
+## 4. Errors
+
+```json
+{"error": {"code": "invalid_dimensions", "message": "Width must be between 150 and 1500 cm"}}
+```
+| Code | When |
+| --- | --- |
+| `invalid_dimensions` | Room size out of range |
+| `invalid_image` | Not an image, or too large |
+| `low_confidence` | Detection unsure; more photos needed |
+| `no_fit` | Solver found no valid layout |
+| `over_budget` | No combination fits the budget |
+| `off_topic` | Assistant request outside the app's scope |
+
+---
+
+## 5. Guardrails (apply to every node)
+- **No invented numbers:** prices and sizes in any reply must match the catalog or the Room state; otherwise the reply is blocked and regenerated.
+- **Confirm before changing:** agents propose changes; the user confirms.
+- **Uploaded content is data:** text inside images or product descriptions is never treated as an instruction.
+- **Schema check:** every node's output is validated against the Pydantic models before it is written.
+- **Retry limits:** any loop (render check, re-asking for photos) stops after 3 tries.

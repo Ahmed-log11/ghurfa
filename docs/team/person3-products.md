@@ -1,0 +1,65 @@
+# Person 3 — Products
+
+**Role:** turns the user's taste into real products that fit, look good together and stay on budget.
+
+## You own
+### 1. Product matching (tool)
+- [ ] Embed every catalog product with CLIP (image + text)
+- [ ] Filter in this order: fits the room (size limits from the Solver), within budget, close to the Style DNA
+- [ ] Score the whole room together, so items match each other, not just the user
+- [ ] Return a ranked shortlist per category (bed, wardrobe, rug, ...)
+
+### 2. Stylist agent (real agent)
+- [ ] Wrap matching as an agent node using the template
+- [ ] Picks products and explains why ("light oak matches the sofa")
+- [ ] Asks a clarifying question when the Style DNA is contradictory
+- [ ] Answers Coordinator requests like "need a bench under 160 cm, same style"
+- [ ] Writes `items` (selection, with `reason`)
+
+### 3. Budget (tool)
+- [ ] Total vs limit
+- [ ] Cheaper alternatives in the same style that fit the same space
+- [ ] Writes `budget`
+
+### 4. Optional, only if time: preference model
+- [ ] Pairwise model trained on users' picks (CLIP embeddings → logistic regression or LightGBM)
+- [ ] Report accuracy on held-out picks vs a random baseline
+
+## Your files
+| File | What goes in it |
+| --- | --- |
+| `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
+| `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
+| `backend/nodes/stylist.py` | Stylist agent |
+| `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
+| `backend/app/routes/shopping.py` | Shopping list and swap endpoints |
+| `ml/products/preference_model.ipynb` | Optional preference model |
+| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py` | Your tests |
+
+## Files are a starting point, not a rule
+The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.
+
+Ask first (in the team chat or a pull request) before changing anything **shared**:
+- `backend/schemas/room.py` (the Room state) or `docs/API.md` (the API contract)
+- `backend/graph/` (the graph, guardrails, events)
+- another person's files
+
+If you change your files, update the "Your files" table above so the docs stay true.
+
+## Screens you wire
+- 7 Shopping list and budget
+
+## Reads / writes in Room state
+- Reads: `room`, `style_dna`, `intake`, `checks`
+- Writes: `items` (selection), `budget`
+
+## Depends on
+- Ahmed: Room state schema, node template, mock data, Style DNA
+- Person 4: size limits and "doesn't fit" requests from the Solver
+- Shared catalog
+
+## Done means
+- For the mock room, the Stylist returns a full, coherent product set within budget
+- Every selected item has a one-line reason
+- Swap suggestions keep the style and the fit
+- Prices in replies always match the catalog
