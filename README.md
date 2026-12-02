@@ -27,7 +27,7 @@ All steps are nodes in one LangGraph graph and share one **Room state** (see `do
 | Person | Area | Doc |
 | --- | --- | --- |
 | Ahmed | LangGraph structure, backend, taste input, review | [docs/team/ahmed.md](docs/team/ahmed.md) |
-| Person 2 | Vision: openings, render, product → 3D | [docs/team/person2-vision.md](docs/team/person2-vision.md) |
+| Basma | Vision: openings, render, product → 3D | [docs/team/person2-vision.md](docs/team/person2-vision.md) |
 | Shaden | Products: matching, Stylist agent, budget | [docs/team/person3-products.md](docs/team/person3-products.md) |
 | Person 4 | Space: solver, Coordinator agent, catalog quality | [docs/team/person4-space.md](docs/team/person4-space.md) |
 
