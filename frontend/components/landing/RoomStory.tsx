@@ -1,0 +1,114 @@
+'use client';
+
+import dynamic from 'next/dynamic';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { damp, story } from './store';
+import { clamp, seg, STEPS, stepIndex, T, roomProgress } from './timeline';
+import { SAMPLE_TOTAL, type Copy, type Lang } from './content';
+import { buildLabels, LabelLayer } from './three/labels';
+import FloorPlan from './FloorPlan';
+import s from './landing.module.css';
+
+const Scene = dynamic(() => import('./three/Scene'), { ssr: false });
+
+/**
+ * "How it works": a pinned section. The 3D room on one side, the 3 steps on the other.
+ * Scroll through it and the room goes empty → first pieces → finished.
+ */
+export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
+  const labels = useMemo(() => buildLabels(t, lang), [t, lang]);
+  const section = useRef<HTMLElement>(null);
+  const [p, setP] = useState(0);
+  const [visible, setVisible] = useState(false);
+
+  // Scroll → target progress
+  useEffect(() => {
+    story.reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const onScroll = () => {
+      const el = section.current;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      const total = r.height - window.innerHeight;
+      story.target = total > 0 ? clamp(-r.top / total, 0, 1) : 0;
+    };
+    onScroll();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onScroll);
+    return () => {
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onScroll);
+    };
+  }, []);
+
+  // Smooth the progress, and only run while the section is on screen
+  useEffect(() => {
+    if (!visible) return;
+    let raf = 0;
+    let last = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min((now - last) / 1000, 0.1);
+      last = now;
+      story.progress = damp(story.progress, story.target, story.reducedMotion ? 60 : 7, dt);
+      setP((old) => (Math.abs(old - story.progress) > 0.0005 ? story.progress : old));
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [visible]);
+
+  // Pause the 3D canvas when the section is off screen (saves battery and GPU)
+  useEffect(() => {
+    const el = section.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting), { rootMargin: '200px' });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const active = stepIndex(p);
+  const scene = roomProgress(p);
+  const total = Math.round(SAMPLE_TOTAL * seg(scene, T.total[0], T.total[1]));
+
+  return (
+    <section ref={section} id="how" className={s.story} aria-label={t.howEyebrow}>
+      <div className={s.sticky}>
+        <FloorPlan className={s.planBg} />
+        <div className={s.howGrid}>
+          <div className={s.steps}>
+            <p className={s.eyebrow}>{t.howEyebrow}</p>
+            <ol className={s.stepList}>
+              {t.steps.map((step, i) => {
+                const fill = clamp((p - STEPS[i]) / (STEPS[i + 1] - STEPS[i]), 0, 1);
+                const on = i === active;
+                return (
+                  <li key={step.n} className={on ? s.stepOn : s.stepOff} aria-current={on ? 'step' : undefined}>
+                    <div className={s.stepDash} aria-hidden="true">
+                      <div className={s.stepDashFill} style={{ height: `${fill * 100}%` }} />
+                    </div>
+                    <div className={s.stepText}>
+                      <span className={s.stepNum}>{step.n}</span>
+                      <h3 className={s.stepTitle}>{step.title}</h3>
+                      <p className={s.stepBody}>{step.body}</p>
+                      {i === 2 && 'totalLabel' in step && (
+                        <div className={s.total} style={{ opacity: seg(scene, T.total[0] - 0.02, T.total[0]) }}>
+                          <span className={s.totalLabel}>{step.totalLabel}</span>
+                          <span className={s.totalValue}>
+                            {total.toLocaleString('en-US')} {t.sar}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
+            </ol>
+          </div>
+          <div className={s.canvasWrap} aria-hidden="true">
+            <Scene labels={labels} active={visible} />
+            <LabelLayer labels={labels} />
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+}

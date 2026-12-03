@@ -1,0 +1,122 @@
+// Front-end state of one room in the design flow.
+// MOCK: openings, pieces and prices are samples until the backend routes exist
+// (photo routes → openings, design route SSE → pieces, shopping routes → items).
+// This is NOT the Room schema; when wiring the API, map from backend/schemas/room.py, don't change it here.
+
+export type Opening = { kind: 'door' | 'window' | 'ac'; conf: number; confirmed: boolean; box: [number, number, number, number] };
+
+export type FlowState = {
+  roomId: string;
+  name: { ar: string; en: string };
+  step: number;
+  /** furthest step reached (7 = design finished once) */
+  reached: number;
+  view: boolean;
+  type: number;
+  /** width, length, height in cm — from the tape measure only */
+  dims: [number, number, number];
+  photos: string[];
+  openings: Opening[];
+  who: number[];
+  budget: number;
+  prios: number[];
+  prayer: boolean;
+  palette: number;
+  inspiration: string[];
+  pinLinks: string[];
+  work: number;
+};
+
+export const PALETTES = [
+  ['#E9DCC4', '#C9A97E', '#8C6B4A', '#3E3226'],
+  ['#E4E6D6', '#A3B27C', '#5F6B45', '#2C3624'],
+  ['#F6F4EF', '#DCCFB8', '#A98B63', '#4A3B2A'],
+  ['#DCE3E8', '#8FA6B5', '#3E5566', '#1F2A33'],
+];
+
+export type Item = {
+  name: { ar: string; en: string };
+  /** catalog W × D × H in cm (sample) */
+  size: [number, number, number];
+  price: number;
+  store: string;
+  color: string;
+  /** placement from the solver, cm from the room's top-left corner; rotated = width runs along y */
+  at: [number, number];
+  rotated?: boolean;
+  flat?: boolean;
+  qty?: number;
+};
+
+// Placed inside a 420 × 380 cm room.
+export const ITEMS: Item[] = [
+  { name: { ar: 'سرير مزدوج', en: 'Double bed' }, size: [160, 200, 95], price: 3450, store: 'IKEA', color: '#B8916A', at: [130, 10] },
+  { name: { ar: 'كومدينة', en: 'Nightstand' }, size: [45, 40, 55], price: 390, store: 'Home Centre', color: '#8C6B4A', at: [80, 10], qty: 2 },
+  { name: { ar: 'دولاب بابين', en: '2-door wardrobe' }, size: [100, 58, 201], price: 2100, store: 'IKEA', color: '#E6DCC4', at: [5, 120], rotated: true },
+  { name: { ar: 'مكتب', en: 'Desk' }, size: [120, 60, 75], price: 1250, store: 'Home Centre', color: '#C9A97E', at: [355, 150], rotated: true },
+  { name: { ar: 'كرسي مخمل', en: 'Velvet armchair' }, size: [72, 78, 80], price: 1890, store: 'Abyat', color: '#B8924A', at: [265, 290] },
+  { name: { ar: 'زولية', en: 'Rug' }, size: [160, 230, 1], price: 980, store: 'Abyat', color: '#8F9C6A', at: [130, 140], flat: true },
+  { name: { ar: 'أبجورة طويلة', en: 'Floor lamp' }, size: [30, 30, 160], price: 420, store: 'Home Centre', color: '#3E3226', at: [345, 340] },
+];
+
+/** Second nightstand sits on the other side of the bed. */
+export const EXTRA_PLACEMENTS: { of: number; at: [number, number] }[] = [{ of: 1, at: [295, 10] }];
+
+/** Prayer spot, kept clear (not a product). */
+export const PRAYER_SPOT = { at: [55, 250] as [number, number], size: [70, 120] as [number, number] };
+
+export const PLAN_ROOM: [number, number] = [420, 380];
+
+export const itemTotal = (it: Item) => it.price * (it.qty ?? 1);
+export const TOTAL = ITEMS.reduce((a, it) => a + itemTotal(it), 0);
+
+/** footprint on the plan: x, y, w, d in cm */
+export function footprints() {
+  const fp = (it: Item, at: [number, number]) => {
+    const [w, d] = it.rotated ? [it.size[1], it.size[0]] : [it.size[0], it.size[1]];
+    return { x: at[0], y: at[1], w, d, h: it.size[2], color: it.color, flat: !!it.flat };
+  };
+  return [
+    ...ITEMS.map((it) => fp(it, it.at)),
+    ...EXTRA_PLACEMENTS.map((e) => fp(ITEMS[e.of], e.at)),
+  ];
+}
+
+const MOCK_OPENINGS: Opening[] = [
+  { kind: 'door', conf: 0.97, confirmed: true, box: [61, 10, 24, 66] },
+  { kind: 'window', conf: 0.93, confirmed: true, box: [9, 20, 28, 46] },
+  { kind: 'ac', conf: 0.64, confirmed: false, box: [29, 6, 26, 13] },
+];
+
+const ROOMS: Record<string, { name: { ar: string; en: string }; type: number; dims: [number, number, number]; reached: number }> = {
+  bedroom: { name: { ar: 'غرفة النوم', en: 'Bedroom' }, type: 0, dims: [420, 380, 300], reached: 4 },
+  living: { name: { ar: 'الصالة', en: 'Living room' }, type: 2, dims: [520, 460, 320], reached: 7 },
+  majlis: { name: { ar: 'المجلس', en: 'Majlis' }, type: 1, dims: [600, 450, 320], reached: 7 },
+};
+
+export function initialState(roomId: string | null, step: number | null): FlowState {
+  const known = roomId ? ROOMS[roomId] : undefined;
+  const reached = known ? known.reached : 1;
+  const s = Math.min(Math.max(step ?? reached, 1), reached);
+  return {
+    roomId: known ? roomId! : 'new',
+    name: known ? known.name : { ar: 'غرفة جديدة', en: 'New room' },
+    step: s,
+    reached,
+    view: false,
+    type: known ? known.type : 0,
+    dims: known ? known.dims : [420, 380, 300],
+    photos: known ? ['/landing/rooms/bedroom.webp', '/landing/rooms/living.webp'] : [],
+    openings: MOCK_OPENINGS.map((o) => ({ ...o, confirmed: known ? (reached > 2 || o.confirmed) : o.confirmed })),
+    who: [1],
+    budget: 15000,
+    prios: [0],
+    prayer: true,
+    palette: 1,
+    inspiration: known ? ['/landing/rooms/living.webp', '/landing/band/cozy-room.webp'] : [],
+    pinLinks: [],
+    work: reached >= 6 ? 5 : 0,
+  };
+}
+
+export const money = (n: number, lang: 'ar' | 'en') => `${n.toLocaleString('en-US')} ${lang === 'ar' ? 'ر.س' : 'SAR'}`;

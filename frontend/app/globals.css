@@ -1,0 +1,63 @@
+:root {
+  /* Olive sage. Same values as components/landing/theme.ts */
+  --bg: #222A1A;
+  --surface: #2C3624;
+  --line: #3E4A32;
+  --accent: #D6DEC0;
+  --on-accent: #1E2516;
+  --secondary: #A3B27C;
+  --text: #F4F2EC;
+  --muted: #C3C4AE;
+
+  --font-display: 'Instrument Serif', Georgia, serif;
+  --font-body: 'Inter', system-ui, sans-serif;
+  --font-ar: 'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif;
+}
+
+/* Accent "twist": gold by default (see components/landing/twist.ts) */
+:root { --twist: #C9A45C; }
+:root[data-twist='none'] { --twist: var(--accent); }
+:root[data-twist='blue'] { --twist: #9FB8C8; }
+
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--text); }
+html[lang='ar'] body { font-family: var(--font-ar); }
+a { color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+
+/* Labels pinned in the 3D scene (dimensions, detections, checks) */
+.r3f-label {
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--on-accent);
+  background: var(--accent);
+  padding: 4px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  transition: none;
+}
+.r3f-tag {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: rgba(30, 37, 22, 0.86);
+  border: 1px solid var(--line);
+  backdrop-filter: blur(6px);
+  white-space: nowrap;
+}
+.r3f-tag-name { font-size: 11px; color: var(--muted); }
+.r3f-tag-price { font-family: var(--font-body); font-weight: 600; font-size: 13px; color: var(--accent); }
+
+/* Phones: price tags show the price only, smaller, so they don't pile up */
+@media (max-width: 640px) {
+  .r3f-tag { padding: 4px 8px; border-radius: 9px; }
+  .r3f-tag-name { display: none; }
+  .r3f-tag-price { font-size: 11px; }
+  .r3f-label { font-size: 10px; padding: 3px 7px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * { scroll-behavior: auto !important; }
+}
