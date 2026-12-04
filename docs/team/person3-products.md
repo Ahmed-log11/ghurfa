@@ -36,6 +36,7 @@
 | File | What goes in it |
 | --- | --- |
 | `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
+| `backend/tools/catalog.py` | Load and validate the catalog CSV (switch file with `GHURFA_CATALOG` or `use_catalog`) |
 | `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
 | `backend/nodes/stylist.py` | Stylist agent |
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
