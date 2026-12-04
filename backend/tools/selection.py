@@ -27,6 +27,7 @@ from backend.tools.solver.stylist_api import product_fits, size_limits, try_prod
 REASON_MAX = 160
 MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 
+LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
 
@@ -69,7 +70,8 @@ def room_plan(room: Room) -> RoomPlan:
     words = _flags(room)
     # (category, min, max, target, required)
     if room.room.type == "bedroom":
-        base = [("bed", 1, 1, 1, True), ("wardrobe", 1, 2, 1, True), ("nightstand", 0, 2, 2, False),
+        large = room.room.width_cm * room.room.length_cm >= LARGE_ROOM_CM2
+        base = [("bed", 1, 1, 1, True), ("wardrobe", 1, 2 if large else 1, 1, True), ("nightstand", 0, 2, 2, False),
                 ("rug", 0, 1, 1, False), ("lighting", 0, 2, 1, False), ("decor", 0, 3, 1, False)]
         if words & STUDY_WORDS:
             base += [("desk", 1, 1, 1, False), ("desk_chair", 1, 1, 1, False)]

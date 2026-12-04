@@ -143,6 +143,15 @@ def test_bedroom_plan(room):
     assert plan.budget_sar == 15000
 
 
+def test_second_wardrobe_only_in_a_large_bedroom(room):
+    assert room_plan(room).need("wardrobe").max_qty == 1          # 420 x 380 = 16 m²
+    data = room.model_dump(by_alias=True)
+    data["room"].update(width_cm=500, length_cm=420)                # 21 m²
+    assert room_plan(Room.model_validate(data)).need("wardrobe").max_qty == 2
+    two = GOOD + [{"product_id": "p_0002", "reason": "More storage"}]
+    assert any("too many wardrobe" in p for p in check_selection(room, picks(two)).problems)
+
+
 def test_plan_follows_priorities_and_owned_items(room):
     r = with_intake(room, priorities=["study", "storage"], keep_items=["p_0001"])
     plan = room_plan(r)
