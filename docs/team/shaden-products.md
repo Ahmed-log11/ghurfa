@@ -38,7 +38,8 @@
 | `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
 | `backend/tools/catalog.py` | Load and validate the catalog CSV (switch file with `GHURFA_CATALOG` or `use_catalog`) |
 | `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
-| `backend/nodes/stylist.py` | Stylist agent: tool-calling loop, guardrail on every submission, code fallback |
+| `backend/nodes/stylist.py` | Stylist node: picks, fit requests, style question, code fallback |
+| `backend/nodes/stylist_agent.py` | LLM loop with the guardrail; `ClaudeAgent` (Anthropic SDK, model from `GHURFA_LLM_MODEL`, key from `.env`) |
 | `backend/tools/selection.py` | Room plan, selection check (guardrail), fallback picker, fit-request answers, taste conflict |
 | `backend/prompts/stylist.md` | Stylist system prompt |
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |

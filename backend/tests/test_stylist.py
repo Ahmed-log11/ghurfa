@@ -341,6 +341,91 @@ def test_events_fit_140_chars(room):
 
 
 # ---------------------------------------------------------------------------
+# Claude (Anthropic SDK) path, with a fake client: no network, no key
+# ---------------------------------------------------------------------------
+
+from types import SimpleNamespace as NS
+
+from backend.nodes.stylist_agent import ClaudeAgent
+
+
+def claude_msg(*blocks, stop="tool_use"):
+    usage = NS(input_tokens=100, output_tokens=20, cache_creation_input_tokens=0, cache_read_input_tokens=50)
+    return NS(content=list(blocks), stop_reason=stop, usage=usage)
+
+
+def use(name, **args):
+    return NS(type="tool_use", name=name, input=args, id=f"toolu_{next(_ids)}")
+
+
+class FakeClaude:
+    def __init__(self, replies):
+        self.replies, self.calls = list(replies), []
+        self.beta = NS(messages=NS(create=self._create))
+
+    def _create(self, **kw):
+        self.calls.append({**kw, "messages": list(kw["messages"])})
+        return self.replies.pop(0) if len(self.replies) > 1 else self.replies[0]
+
+
+def test_claude_agent_request_and_tool_results(room):
+    fake = FakeClaude([
+        claude_msg(NS(type="thinking", thinking=""), use("match_products", category="bed")),
+        claude_msg(use("submit_selection", picks=GOOD)),
+    ])
+    agent = ClaudeAgent(client=fake)
+    res = agent.run(room)
+    assert res.picks is not None and res.turns == 2
+    assert (res.input_tokens, res.output_tokens, res.cache_read_tokens) == (200, 40, 100)
+
+    first, second = fake.calls
+    assert first["model"] == "claude-sonnet-5-5" and first["output_config"] == {"effort": "medium"}
+    assert first["fallbacks"] == "default" and "server-side-fallback-2026-07-01" in first["betas"]
+    assert [t["name"] for t in first["tools"]] == stylist_mod.AGENT_TOOLS
+    assert all("input_schema" in t for t in first["tools"])
+    # Turn 2 carries the assistant content unchanged (thinking included), then the tool result.
+    assistant, results = second["messages"][-2:]
+    assert assistant["content"][0].type == "thinking"
+    (tr,) = results["content"]
+    assert tr["type"] == "tool_result" and tr["tool_use_id"] == assistant["content"][1].id
+    assert '"category":"bed"' in tr["content"] and tr["is_error"] is False
+
+
+def test_claude_agent_rejection_is_marked_as_error(room):
+    fake = FakeClaude([claude_msg(use("submit_selection", picks=[{"product_id": "p_0004", "reason": "Sofa"}]))])
+    res = ClaudeAgent(client=fake).run(room)
+    assert res.picks is None and res.rejected == MAX_RETRIES
+    tr = fake.calls[1]["messages"][-1]["content"][0]
+    assert tr["is_error"] is True and "not part of a bedroom plan" in tr["content"]
+
+
+def test_claude_refusal_and_text_only_replies(room):
+    assert ClaudeAgent(client=FakeClaude([claude_msg(stop="refusal")])).run(room).why.startswith("the model declined")
+    talk = FakeClaude([claude_msg(NS(type="text", text="Lovely room!"), stop="end_turn")])
+    res = ClaudeAgent(client=talk).run(room, max_turns=3)
+    assert res.picks is None and talk.calls[1]["messages"][-1]["content"].startswith("Use the tools")
+
+
+def test_node_uses_claude_agent_and_model_env(room, monkeypatch):
+    monkeypatch.setenv("GHURFA_LLM_MODEL", "claude-opus-5-5")
+    fake = FakeClaude([claude_msg(use("submit_selection", picks=GOOD))])
+    agent = ClaudeAgent(client=fake)
+    out = stylist(initial_state(room), llm=agent)
+    assert agent.model == "claude-opus-5-5" and fake.calls[0]["model"] == "claude-opus-5-5"
+    assert out["room"].items[0].reason == GOOD[0]["reason"]
+    assert "Used the safe picker for this room." not in texts(out)
+
+
+def test_claude_api_error_uses_the_fallback(room):
+    class Down(FakeClaude):
+        def _create(self, **kw):
+            raise ConnectionError("network down")
+
+    out = stylist(initial_state(room), llm=ClaudeAgent(client=Down([])))
+    assert "Used the safe picker for this room." in texts(out) and len(out["room"].items) == 8
+
+
+# ---------------------------------------------------------------------------
 # Taste conflict: question, answer, picking with the answer
 # ---------------------------------------------------------------------------
 
