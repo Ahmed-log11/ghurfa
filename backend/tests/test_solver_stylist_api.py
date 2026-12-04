@@ -6,7 +6,7 @@ Purpose: What the Stylist gets from the solver: size limits before picking, and 
 """
 
 import pytest
-from backend.tests.solver_helpers import door, item, room, sample_room
+from backend.tests.solver_helpers import door, item, room, sample_room, window
 
 from backend.tools.solver.stylist_api import CATEGORIES, product_fits, size_limits, try_product
 
@@ -70,3 +70,37 @@ def test_try_product_refuses_owned_items_and_other_categories():
     with pytest.raises(ValueError, match="not a sofa"):
         try_product(sample_room(), {"product_id": "p_0099", "category": "sofa", "w_cm": 100, "d_cm": 58,
                                     "h_cm": 80, "price_sar": 900}, replace_index=3)
+
+
+# ---------------------------------------------------- bed limits follow the bed rules
+
+
+def _bed_fits_for_real(r, w, d):
+    return try_product(r, {"product_id": "x", "category": "bed", "w_cm": w, "d_cm": d,
+                           "h_cm": 105, "price_sar": 1})["fits"]
+
+
+def test_bed_limit_keeps_60_cm_free_at_the_foot():
+    # 300 cm deep: a 250 cm long bed leaves no 60 cm at its foot, a 230 cm one does
+    r = room(300, 300, [], [door("east", 200)])
+    lim = size_limits(r)
+    assert not product_fits(lim, "bed", 120, 250) and not _bed_fits_for_real(r, 120, 250)
+    assert product_fits(lim, "bed", 120, 230) and _bed_fits_for_real(r, 120, 230)
+
+
+def test_bed_limit_keeps_the_headboard_off_windows():
+    # the long walls are all window except the corners: no wall is left for a headboard
+    # in a room this narrow, while the same room without windows takes a single bed
+    walls = [window("north", 30, 140), window("south", 30, 140)]
+    plain = size_limits(room(200, 300, [], [door("east", 200)]))
+    windows = size_limits(room(200, 300, [], [door("east", 200)] + walls))
+    assert product_fits(plain, "bed", 90, 190)
+    assert not product_fits(windows, "bed", 90, 190)
+
+
+def test_bed_limit_one_free_side_is_for_single_beds_only():
+    # door floor in a corner leaves one free side: a 115 cm bed fits, a 120 cm double needs both
+    r = room(250, 270, [], [door("west", 100)])
+    lim = size_limits(r)
+    assert product_fits(lim, "bed", 115, 200) == _bed_fits_for_real(r, 115, 200)
+    assert product_fits(lim, "bed", 120, 200) == _bed_fits_for_real(r, 120, 200)

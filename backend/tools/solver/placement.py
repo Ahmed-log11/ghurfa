@@ -26,7 +26,7 @@ from typing import Optional
 
 from . import geometry as G
 from .geometry import EPS, WALLS
-from .design_rules import FRONT_CLEARANCE_CM
+from .design_rules import BED_FOOT_MIN_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM
 from .rules import (BODY_CM, MARGIN_CM, Ctx, Geo, all_pass, evaluate, hard_penalty, to_checks)
 
 WALL_CATS = frozenset({"bed", "wardrobe", "nightstand", "sofa", "desk", "tv_unit"})
@@ -342,33 +342,71 @@ def _blockers(ctx: Ctx, g: Geo, spec) -> list:
     return out
 
 
+def _strip(wall: str, near: float, far: float, W: float, L: float):
+    """The floor between `near` and `far` cm from a wall, along its whole length."""
+    return {
+        "north": (0.0, near, W, far),
+        "south": (0.0, L - far, W, L - near),
+        "west": (near, 0.0, far, L),
+        "east": (W - far, 0.0, W - near, L),
+    }[wall]
+
+
+def _bed_width(a: float, b: float, bed_free) -> float:
+    """Widest bed whose headboard fits in the free wall run [a, b] (body and side access
+    clear) and inside one of the `bed_free` runs (foot clearance clear, no window behind it).
+    bed_side_access_60: one long side free for a single bed, both from 120 cm wide.
+    A single bed is under 120 cm; widths are rounded down to 5 cm, so one free side
+    allows up to 115 cm."""
+    single_max = DOUBLE_BED_MIN_W_CM - 5.0
+    best = 0.0
+    for f0, f1 in bed_free:
+        lo, hi = max(a, f0), min(b, f1)
+        one = max(hi - max(lo, a + BODY_CM), min(hi, b - BODY_CM) - lo)  # free side left or right
+        both = min(hi, b - BODY_CM) - max(lo, a + BODY_CM)
+        best = max(best, min(single_max, one), both if both >= DOUBLE_BED_MIN_W_CM else 0.0)
+    return best
+
+
 def _space_options(ctx: Ctx, g: Geo, spec, is_wall: bool) -> list[tuple[float, float]]:
-    """Free rectangles (w, d) in 10 cm depth steps. For wall items w runs along a wall
-    and the 60 cm in front (or beside a bed) is kept free for access."""
+    """Free rectangles (w, d) in 10 cm depth steps, as the rules need them.
+
+    Wall items: w runs along a wall, and the front clearance (at least 60 cm) is kept
+    free across the item. A bed instead needs 60 cm free at its foot
+    (bed_foot_clearance_60) and beside it (bed_side_access_60), and its headboard may
+    not cover a window (bed_not_under_window) or a door (the door's floor square
+    already blocks it). Free items: any free rectangle."""
     blocks = _blockers(ctx, g, spec)
     opts = []
     max_d = int(max(ctx.W, ctx.L))
+    is_bed = spec.cat == "bed"
     for D in range(10, max_d + 1, 10):
         best = 0.0
         if is_wall:
-            front = 0 if spec.cat == "bed" else max(BODY_CM, FRONT_CLEARANCE_CM.get(spec.cat, 0.0))
+            body = MARGIN_CM + D
+            front = BED_FOOT_MIN_CM if is_bed else max(BODY_CM, FRONT_CLEARANCE_CM.get(spec.cat, 0.0))
             for wall in WALLS:
                 length = G.wall_length(wall, ctx.W, ctx.L)
-                depth = MARGIN_CM + D + front
-                if depth > (ctx.L if wall in ("north", "south") else ctx.W):
+                if body + front > (ctx.L if wall in ("north", "south") else ctx.W) + EPS:
                     continue
-                band = G.wall_band(wall, depth, ctx.W, ctx.L)
-                blocked = []
-                for r in blocks:
-                    if G.intersect(r, band):
-                        blocked.append(G.rect_wall_extent(r, wall))
-                for a, b in G.free_runs(MARGIN_CM, length - MARGIN_CM, blocked):
-                    run = b - a
-                    if spec.cat == "bed":  # a person must reach one long side (both if > 120 wide)
-                        one = min(120.0, run - BODY_CM)
-                        both = run - 2 * BODY_CM
-                        run = max(one, both if both > 120 else 0.0)
-                    best = max(best, run)
+                if not is_bed:  # the item and its front clearance, across the item's width
+                    band = G.wall_band(wall, body + front, ctx.W, ctx.L)
+                    blocked = [G.rect_wall_extent(r, wall) for r in blocks if G.intersect(r, band)]
+                    for a, b in G.free_runs(MARGIN_CM, length - MARGIN_CM, blocked):
+                        best = max(best, b - a)
+                    continue
+                # The clear floor beside and at the foot of the bed only has to be free of
+                # furniture (a door's swing floor is fine to walk on); the bed itself also
+                # keeps the 5 cm margin and stays off door floor squares and windows.
+                band = G.wall_band(wall, body, ctx.W, ctx.L)
+                foot = _strip(wall, body, body + front, ctx.W, ctx.L)
+                solids = [g.rects[i] for i in g.solid]
+                beside = [G.rect_wall_extent(r, wall) for r in solids if G.intersect(r, band)]
+                bed_only = [G.rect_wall_extent(r, wall) for r in blocks if G.intersect(r, band)]
+                bed_only += [G.rect_wall_extent(r, wall) for r in solids if G.intersect(r, foot)]
+                bed_only += [(o.off, o.off + o.width) for o in ctx.windows if o.wall == wall]
+                for a, b in G.free_runs(MARGIN_CM, length - MARGIN_CM, beside):  # as other wall items
+                    best = max(best, _bed_width(a, b, G.free_runs(a, b, bed_only)))
         else:
             for horizontal in (True, False):
                 span = ctx.L if horizontal else ctx.W
