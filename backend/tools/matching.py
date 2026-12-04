@@ -1,7 +1,7 @@
 """
 matching.py
 
-Owner: Person 3 (Products)
+Owner: Shaden (Products)
 Purpose: Product matching: room type, fit (size limits from the Solver), budget, seats,
 closeness to the Style DNA, whole-room coherence; ranked shortlist per category.
 Reads (Room state): room, style_dna, intake (keep_items, through the Solver)
