@@ -42,7 +42,7 @@
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
 | `backend/app/routes/shopping.py` | Shopping list and swap endpoints |
 | `ml/products/preference_model.ipynb` | Optional preference model |
-| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py` | Your tests |
+| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py`, `test_shopping.py` | Your tests |
 
 ## Files are a starting point, not a rule
 The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.

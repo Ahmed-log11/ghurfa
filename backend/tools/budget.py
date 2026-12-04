@@ -31,7 +31,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.schemas.room import PRODUCT_ID_PATTERN, Budget, Category, Room
 from backend.tools.catalog import Catalog, Product, get_catalog
-from backend.tools.matching import current_room, match
+from backend.tools.matching import current_room, match, to_item
 from backend.tools.registry import tool
 from backend.tools.solver.stylist_api import try_product
 
@@ -222,6 +222,81 @@ def budget_report(
         total_if_all_applied_sar=after,
         notes=notes,
     )
+
+
+# ---------------------------------------------------------------------------
+# Applying a swap (shopping screen, after the user picks a suggestion)
+# ---------------------------------------------------------------------------
+
+
+class SwapError(ValueError):
+    """The swap breaks a rule (style, price, category, ...). `code` is the API error code."""
+
+    def __init__(self, message: str, code: str = "invalid_request") -> None:
+        super().__init__(message)
+        self.code = code
+
+
+def apply_swap(
+    room: Room, product_id: str, alternative_id: str, catalog: Catalog | None = None
+) -> tuple[Room, str]:
+    """Replace every item of `product_id` with `alternative_id`. Returns (new room, fit).
+
+    The same rules as the suggestions are checked again, so any client request is safe.
+    fit="smaller": items keep their positions (a smaller footprint at the same centre).
+    fit="solver": the room is re-solved by the Solver with the new product.
+    Size and price of the new items are copied from the catalog. `budget` is not updated here.
+    """
+    catalog = catalog or get_catalog()
+    if product_id in _owned(room):
+        raise SwapError(f"{product_id} is the user's own item and is never swapped")
+    idx = [i for i, it in enumerate(room.items) if it.product_id == product_id]
+    if not idx:
+        raise SwapError(f"{product_id} is not in this room")
+    if alternative_id not in catalog:
+        raise SwapError(f"unknown product {alternative_id}")
+    current, alt = catalog.get(product_id), catalog.get(alternative_id)
+
+    shared = [t for t in current.style_tags if t in alt.style_tags]
+    problems = [
+        msg for bad, msg in (
+            (alt.category != current.category, f"{alternative_id} is a {alt.category}, not a {current.category}"),
+            (not alt.verified, f"{alternative_id} is not verified yet"),
+            (not alt.suits_room(room.room.type), f"{alternative_id} is not for a {room.room.type}"),
+            (alt.price_sar >= current.price_sar, f"{alternative_id} is not cheaper"),
+            (not shared, f"{alternative_id} shares no style with {product_id}"),
+        ) if bad
+    ]
+    if problems:
+        raise SwapError("; ".join(problems))
+
+    saving = (current.price_sar - alt.price_sar) * len(idx)
+    if alt.width_cm <= current.width_cm and alt.depth_cm <= current.depth_cm:
+        fit = "smaller"
+    elif len(idx) > 1:
+        raise SwapError(f"{alternative_id} is bigger: swap identical items one at a time", "no_fit")
+    else:
+        fit = "solver"
+    reason = _reason(shared, round(saving, 2), len(idx), fit)
+
+    if fit == "smaller":
+        items = list(room.items)
+        for i in idx:
+            old = items[i]
+            new = to_item(alt.product_id, reason, catalog)
+            items[i] = new.model_copy(update={
+                "x_cm": old.x_cm, "y_cm": old.y_cm, "rotation_deg": old.rotation_deg})
+        data = room.model_dump(by_alias=True)
+        data["items"] = [it.model_dump() for it in items]
+        return Room.model_validate(data), fit
+
+    product = {"product_id": alt.product_id, "category": alt.category, "w_cm": alt.width_cm,
+               "d_cm": alt.depth_cm, "h_cm": alt.height_cm, "price_sar": alt.price_sar,
+               "reason": reason}
+    res = try_product(room.model_dump(by_alias=True), product, replace_index=idx[0])
+    if not res["fits"]:
+        raise SwapError(f"{alternative_id} does not fit: {', '.join(res['failed'])}", "no_fit")
+    return Room.model_validate(res["room"]), fit
 
 
 # ---------------------------------------------------------------------------
