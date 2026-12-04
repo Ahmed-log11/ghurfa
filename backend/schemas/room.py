@@ -37,7 +37,7 @@ OpeningKind = Literal["door", "window", "ac"]
 Category = Literal[
     "bed", "wardrobe", "nightstand", "sofa", "table",
     "rug", "lighting", "decor", "desk_chair", "prayer_mat",
-    "tv_unit", "desk", "bench",   # Person 4 (Solver): TV table (with its TV), desk, bench
+    "tv_unit", "desk",   # Person 4 (Solver): TV table (with its TV), desk
 ]
 StyleTag = Literal[
     "modern_najdi", "minimal", "classic_gulf", "japandi",
@@ -150,10 +150,6 @@ class Item(StateModel):
     h_cm: float = Field(gt=0)
     price_sar: float = Field(gt=0)
     reason: str
-    # Optional, from the catalog. screen_in: size of the TV on a tv_unit (inches), used by the
-    # Solver's TV viewing-distance rule. seats: how many people a sofa / bench seats.
-    screen_in: float | None = Field(default=None, gt=0)
-    seats: int | None = Field(default=None, ge=1)
 
     @property
     def is_placed(self) -> bool:

@@ -80,9 +80,6 @@ def try_product(room: dict, product: dict, replace_index: Optional[int] = None, 
         "w_cm": float(product["w_cm"]), "d_cm": float(product["d_cm"]), "h_cm": float(product["h_cm"]),
         "price_sar": float(product["price_sar"]), "reason": product.get("reason", "candidate"),
     }
-    for k in ("screen_in", "seats"):
-        if product.get(k) is not None:
-            it[k] = product[k]
     if replace_index is None:
         new["items"].append(it)
     else:
