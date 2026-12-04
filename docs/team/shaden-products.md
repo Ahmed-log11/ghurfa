@@ -38,7 +38,9 @@
 | `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
 | `backend/tools/catalog.py` | Load and validate the catalog CSV (switch file with `GHURFA_CATALOG` or `use_catalog`) |
 | `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
-| `backend/nodes/stylist.py` | Stylist agent |
+| `backend/nodes/stylist.py` | Stylist agent: tool-calling loop, guardrail on every submission, code fallback |
+| `backend/tools/selection.py` | Room plan, selection check (guardrail), fallback picker, fit-request answers, taste conflict |
+| `backend/prompts/stylist.md` | Stylist system prompt |
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
 | `backend/app/routes/shopping.py` | Shopping list and swap endpoints |
 | `ml/products/preference_model.ipynb` | Optional preference model |
