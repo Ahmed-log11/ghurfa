@@ -341,16 +341,100 @@ def test_events_fit_140_chars(room):
 
 
 # ---------------------------------------------------------------------------
-# Taste conflict
+# Taste conflict: question, answer, picking with the answer
 # ---------------------------------------------------------------------------
+
+CLASH = StyleDNA(styles={"minimal": 0.45, "classic_gulf": 0.40, "japandi": 0.15})
 
 
 def test_taste_conflict(room):
     assert taste_conflict(room.style_dna) is None                     # najdi + warm modern: fine
-    clash = StyleDNA(styles={"minimal": 0.45, "classic_gulf": 0.40, "japandi": 0.15})
-    assert "minimal and classic gulf" in taste_conflict(clash)
+    assert taste_conflict(CLASH) == ("minimal", "classic_gulf")
     clear = StyleDNA(styles={"minimal": 0.7, "classic_gulf": 0.3})
     assert taste_conflict(clear) is None and taste_conflict(None) is None
+
+
+def test_clashing_taste_asks_a_question_and_still_picks(room):
+    r = room.model_copy(update={"style_dna": CLASH})
+    out = stylist(initial_state(r))
+    (q,) = out["questions"]
+    assert (q.node, q.id, q.answer_field) == (NODE, "style_lead", "intake.style_lead")
+    assert [o.value for o in q.options] == ["minimal", "classic_gulf"]
+    assert len(out["room"].items) == 8  # the design is not blocked
+
+
+def test_answer_leads_the_picks_and_closes_the_question(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "rug", 200, 290, 1100, "minimal"),
+                         row("p_3002", "rug", 200, 290, 1150, "classic_gulf")])
+    r = room.model_copy(update={"style_dna": CLASH})
+    before = {it.product_id for it in stylist(initial_state(r))["room"].items if it.category == "rug"}
+    answered = r.model_copy(update={"intake": r.intake.model_copy(update={"style_lead": "classic_gulf"})})
+    out = stylist(initial_state(answered))
+    rugs = [it.product_id for it in out["room"].items if it.category == "rug"]
+    assert before == {"p_3001"} and rugs == ["p_3002"]
+    assert out["questions"] == [] and out["room"].style_dna == CLASH   # style_dna untouched
+    assert any("Leading with Classic Gulf" in t for t in texts(out))
+
+
+def test_lead_style_weights():
+    dna = selection.lead_style(CLASH, "classic_gulf")
+    assert dna.styles["classic_gulf"] == 0.6 and abs(sum(dna.styles.values()) - 1) < 1e-6
+    assert selection.lead_style(None, "japandi").styles == {"japandi": 1.0}
+
+
+def test_style_lead_is_validated(room):
+    from backend.schemas.room import Intake
+
+    with pytest.raises(ValueError):
+        Intake.model_validate({**room.intake.model_dump(), "style_lead": "boho"})
+
+
+# ---------------------------------------------------------------------------
+# Fit requests through the graph state
+# ---------------------------------------------------------------------------
+
+
+def test_fit_requests_swap_only_those_items_and_clear_the_list(room, tmp_path, monkeypatch):
+    mock_plus(tmp_path, [row("p_3001", "wardrobe", 100, 50, 800, "minimal", h=200)])
+    monkeypatch.setattr(selection, "try_product",
+                        lambda room_dict, product, replace_index=None: {"fits": True, "failed": [], "room": room_dict})
+    state = {**initial_state(room), "fit_requests": [
+        # as placement.FitRequest.as_dict() sends it (extra fields are ignored)
+        {"item_index": 3, "category": "wardrobe", "max_w_cm": 110, "max_d_cm": 60, "message": "need a wardrobe under 110 cm",
+         "product_id": "p_0002", "current_w_cm": 120, "current_d_cm": 58, "failed_rules": ["walkway_min_60"],
+         "space_options": [], "room_space_options": [], "along_wall": True},
+    ]}
+    out = stylist(state, llm=ScriptedLLM(script=[RuntimeError("the agent is not used for fit requests")]))
+    new = out["room"].items
+    assert new[3].product_id == "p_3001" and (new[3].w_cm, new[3].price_sar) == (100, 800)
+    assert not new[3].is_placed
+    assert [it.product_id for i, it in enumerate(new) if i != 3] == [
+        it.product_id for i, it in enumerate(room.items) if i != 3]
+    assert out["fit_requests"] == [] and "Swapped the wardrobe" in texts(out)[-1]
+
+
+def test_fit_request_with_no_answer_keeps_the_room(room, monkeypatch):
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: pytest.fail("nothing to try"))
+    state = {**initial_state(room), "fit_requests": [
+        {"item_index": 0, "category": "bed", "max_w_cm": 90, "max_d_cm": 150, "along_wall": True},
+        {"item_index": 99, "category": "bed", "max_w_cm": 90, "max_d_cm": 150},
+    ]}
+    out = stylist(state)
+    assert out["room"].items == room.items and out["fit_requests"] == []
+    assert any("No bed" in t for t in texts(out)) and any("Could not use" in t for t in texts(out))
+
+
+def test_new_state_keys_work_inside_langgraph(room):
+    from langgraph.graph import END, START, StateGraph
+
+    from backend.graph.state import GraphState
+
+    g = StateGraph(GraphState)
+    g.add_node(NODE, stylist)
+    g.add_edge(START, NODE)
+    g.add_edge(NODE, END)
+    final = g.compile().invoke(initial_state(room))
+    assert len(final["room"].items) == 8 and final["questions"] == [] and final["fit_requests"] == []
 
 
 # ---------------------------------------------------------------------------

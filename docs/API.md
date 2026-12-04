@@ -35,7 +35,8 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
     "majlis_layout": null,
     "guest_count": null,
     "priorities": ["storage"],
-    "notes": "free text from the user"
+    "notes": "free text from the user",
+    "style_lead": null
   },
   "style_dna": {
     "styles": {"modern_najdi": 0.52, "warm_modern": 0.32, "classic_gulf": 0.16},
@@ -126,6 +127,7 @@ Owned items (`intake.keep_items`) are never swapped and not counted in `total_sa
 | `openings[].kind` | `door`, `window`, `ac` |
 | `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat` (same as `docs/CATALOG.md`) |
 | `style_dna.styles` keys | `modern_najdi`, `minimal`, `classic_gulf`, `japandi`, `contemporary`, `warm_modern`, `scandinavian` (same as catalog `style_tags`); weights sum to 1 |
+| `intake.style_lead` | One of the style tags, or `null`. The user's answer to the Stylist's `style_lead` question (section 3) |
 
 ---
 
@@ -234,6 +236,24 @@ data: {"room_id": "room_01", "all_rules_pass": true}
 
 Every node must emit at least one `step` event. Keep `text` under 140 characters, in the user's language.
 `node` is the node id from `FIELD_OWNERS` in `backend/graph/state.py` (e.g. `room_scout`, `stylist`, `solver`); `label` is the name the user sees.
+
+### Questions for the user
+A node that needs the user's input does not stop the design: it keeps going with a sensible default
+and adds a `Question` to `questions` in the graph state (`backend/graph/state.py`). The `/design`
+route shows it after `done`; the answer is saved to `answer_field` (through `POST /rooms/{id}/intake`
+for `intake.*` fields) and the next run uses it.
+
+```json
+{"node": "stylist", "id": "style_lead",
+ "text": "Your picks mix Minimal and Classic Gulf. Which should lead the room?",
+ "options": [{"value": "minimal", "label": "Minimal"}, {"value": "classic_gulf", "label": "Classic Gulf"}],
+ "answer_field": "intake.style_lead"}
+```
+
+### "Doesn't fit" requests (Solver -> Stylist)
+`fit_requests` in the graph state holds the Solver's `FitRequest.as_dict()` entries
+(`backend/tools/solver/placement.py`). The Stylist swaps only those items for real catalog products
+that fit (each checked with `try_product`), leaves them unplaced for the Solver, and clears the list.
 
 ---
 

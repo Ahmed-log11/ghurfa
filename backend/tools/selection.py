@@ -130,7 +130,7 @@ class SelectionCheck(BaseModel):
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
 
 
-def _numbers_ok(reason: str, p: Product) -> bool:
+def numbers_ok(reason: str, p: Product) -> bool:
     """Any number in a reason must be one of this product's catalog values (or in its name)."""
     allowed = {p.width_cm, p.depth_cm, p.height_cm, p.price_sar}
     allowed.update(float(n) for n in _NUMBER.findall(p.name))
@@ -165,7 +165,7 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: too big for this room")
         if p.product_id in plan.owned:
             problems.append(f"{p.product_id}: the user already owns it")
-        if not _numbers_ok(pk.reason, p):
+        if not numbers_ok(pk.reason, p):
             problems.append(f"{p.product_id}: reason has a number that is not this product's catalog value")
 
     counts = Counter(p.category for p in known)
@@ -218,7 +218,7 @@ def _reason(p: Product, dna: StyleDNA | None, main: str | None) -> str:
         text = f"{p.name}: {' and '.join(t.replace('_', ' ') for t in liked)} matches your taste"
     else:
         text = f"{p.name}: fits the room and the budget"
-    if len(text) > REASON_MAX or not _numbers_ok(text, p):
+    if len(text) > REASON_MAX or not numbers_ok(text, p):
         text = f"Fits the room and your {(main or 'chosen').replace('_', ' ')} style"
     return text
 
@@ -304,15 +304,25 @@ _FAMILY = {"minimal": "simple", "scandinavian": "simple", "japandi": "simple",
 _CLASH = {frozenset({"simple", "ornate"})}
 
 
-def taste_conflict(dna: StyleDNA | None) -> str | None:
-    """A clarifying question when the two leading styles are close and clash, else None."""
+def taste_conflict(dna: StyleDNA | None) -> tuple[str, str] | None:
+    """The two leading styles when they are close and clash (worth asking the user), else None."""
     if dna is None or len(dna.styles) < 2:
         return None
-    (a, wa), (b, wb) = sorted(dna.styles.items(), key=lambda kv: -kv[1])[:2]
+    (a, wa), (b, wb) = sorted(dna.styles.items(), key=lambda kv: (-kv[1], kv[0]))[:2]
     if wb >= 0.3 and wa - wb <= 0.15 and frozenset({_FAMILY[a], _FAMILY[b]}) in _CLASH:
-        na, nb = a.replace("_", " "), b.replace("_", " ")
-        return f"Your picks mix {na} and {nb}. Which should lead the room?"
+        return a, b
     return None
+
+
+def lead_style(dna: StyleDNA | None, lead: str) -> StyleDNA:
+    """Style DNA with the user's chosen style leading (0.6) and the rest scaled into 0.4.
+    Used only for picking; the Room's style_dna is never changed by the Stylist."""
+    others = {k: v for k, v in (dna.styles if dna else {}).items() if k != lead}
+    total = sum(others.values())
+    styles = {lead: 0.6, **{k: round(0.4 * v / total, 4) for k, v in others.items()}} if total else {lead: 1.0}
+    styles[lead] = round(1 - sum(v for k, v in styles.items() if k != lead), 4)
+    base = dna or StyleDNA()
+    return base.model_copy(update={"styles": styles})
 
 
 # ---------------------------------------------------------------------------
