@@ -4,7 +4,7 @@
 
 ## You own
 ### 1. Solver (tool)
-- [ ] Room geometry from the Room state (walls, door swing, window positions, qibla)
+- [x] Room geometry from the Room state (walls, door swing, window positions)
 - [x] Design rules, each a function returning pass/fail:
   - walkway at least 60 cm
   - door swing clear
