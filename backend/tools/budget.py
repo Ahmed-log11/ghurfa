@@ -17,7 +17,9 @@ Rules:
 
 Shape of one `budget.suggestions` entry (to be added to docs/API.md):
     {"product_id": "p_0003", "item_indexes": [1, 2], "category": "nightstand",
-     "alternative_id": "p_3015", "price_sar": 349, "alternative_price_sar": 199,
+     "alternative_id": "p_3015", "alternative_name": "Oak nightstand small",
+     "alternative_url": "https://www.abyat.com/...", "alternative_image_url": "https://...jpg",
+     "price_sar": 349, "alternative_price_sar": 199,
      "saving_sar": 300, "shared_styles": ["japandi"], "fit": "smaller",
      "reason": "Same japandi style, 300 SAR less for 2 items, no bigger than the current one"}
 """
@@ -56,6 +58,9 @@ class Suggestion(BaseModel):
     item_indexes: list[int] = Field(min_length=1)              # positions in room.items
     category: Category
     alternative_id: str = Field(pattern=PRODUCT_ID_PATTERN)
+    alternative_name: str                                      # catalog name, url and image,
+    alternative_url: str                                       # so the screen can show it
+    alternative_image_url: str                                 # without another request
     price_sar: float = Field(gt=0)                             # one current product
     alternative_price_sar: float = Field(gt=0)                 # one alternative
     saving_sar: float = Field(gt=0)                            # for all item_indexes together
@@ -185,7 +190,9 @@ def cheaper_alternatives(
         saving = round((current.price_sar - chosen.price_sar) * len(idx), 2)
         suggestions.append(Suggestion(
             product_id=pid, item_indexes=idx, category=current.category,
-            alternative_id=chosen.product_id, price_sar=current.price_sar,
+            alternative_id=chosen.product_id, alternative_name=chosen.name,
+            alternative_url=chosen.url, alternative_image_url=chosen.image_url,
+            price_sar=current.price_sar,
             alternative_price_sar=chosen.price_sar, saving_sar=saving,
             shared_styles=shared, fit=fit, reason=_reason(shared, saving, len(idx), fit),
         ))

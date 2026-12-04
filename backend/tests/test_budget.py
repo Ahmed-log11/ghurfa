@@ -126,6 +126,7 @@ def test_same_style_smaller_and_cheaper_is_suggested(room, tmp_path):
     assert (s.product_id, s.alternative_id, s.item_indexes) == ("p_0003", "p_3001", [1, 2])
     assert (s.price_sar, s.alternative_price_sar, s.saving_sar) == (349, 199, 300)
     assert s.shared_styles == ["japandi"] and s.fit == "smaller"
+    assert (s.alternative_name, s.alternative_url) == ("Test nightstand", "https://www.abyat.com/")
     assert "300 SAR less for 2 items" in s.reason
 
 

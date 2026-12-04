@@ -130,6 +130,24 @@ def test_over_budget_shows_a_negative_remainder(client):
     assert (body["remaining_sar"], body["within_budget"]) == (-2244, False)
 
 
+def test_routes_are_mounted_in_the_app():
+    from backend.app.main import app
+
+    r = TestClient(app).get("/api/rooms/room_01/shopping")  # seeded sample room, read only
+    assert r.status_code == 200 and r.json()["total_sar"] == 7244
+    paths = app.openapi()["paths"]
+    assert "/api/rooms/{room_id}/shopping" in paths and "/api/rooms/{room_id}/shopping/swap" in paths
+
+
+def test_suggestion_carries_the_alternatives_catalog_details(client, tmp_path):
+    put_room()
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi",
+                             image_url="https://www.abyat.com/p_3001.jpg")])
+    (s,) = client.get(f"/api/rooms/{ROOM_ID}/shopping").json()["suggestions"]
+    assert (s["alternative_name"], s["alternative_url"], s["alternative_image_url"]) == (
+        "Test nightstand", "https://www.abyat.com/p_3001", "https://www.abyat.com/p_3001.jpg")
+
+
 def test_unknown_room(client):
     r = client.get("/api/rooms/nope/shopping")
     assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"

@@ -88,7 +88,9 @@ Written by the Budget tool. Each entry is one cheaper swap; every number is from
 ```json
 {
   "product_id": "p_0003", "item_indexes": [1, 2], "category": "nightstand",
-  "alternative_id": "p_3015", "price_sar": 349, "alternative_price_sar": 199,
+  "alternative_id": "p_3015", "alternative_name": "Oak nightstand small",
+  "alternative_url": "https://www.abyat.com/...", "alternative_image_url": "https://...jpg",
+  "price_sar": 349, "alternative_price_sar": 199,
   "saving_sar": 300, "shared_styles": ["japandi"], "fit": "smaller",
   "reason": "Same japandi style, 300 SAR less for 2 items, no bigger than the current one"
 }
@@ -100,6 +102,7 @@ Written by the Budget tool. Each entry is one cheaper swap; every number is from
 | `item_indexes` | Positions in `items` it replaces (identical items are swapped together) |
 | `category` | Same for both products |
 | `alternative_id` | Suggested product |
+| `alternative_name`, `alternative_url`, `alternative_image_url` | Catalog name, store page and main image of the suggested product |
 | `price_sar`, `alternative_price_sar` | Price of one current / one alternative product |
 | `saving_sar` | Saving for all `item_indexes` together |
 | `shared_styles` | Style tags both products carry (at least one) |
