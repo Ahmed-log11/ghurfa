@@ -27,7 +27,7 @@ from .placement import WALL_CATS, Ctx, Geo, _fixed_poses, _space_options, fits_s
 from .rules import FLAT_CATS, Spec
 
 CATEGORIES = ("bed", "wardrobe", "nightstand", "sofa", "table", "rug", "lighting", "decor", "desk_chair",
-              "tv_unit", "bench", "desk")
+              "tv_unit", "desk")
 
 
 def size_limits(room: dict, categories=CATEGORIES) -> dict:
