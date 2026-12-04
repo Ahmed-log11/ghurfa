@@ -3,6 +3,104 @@ test_solver.py
 
 Owner: Person 4 (Space)
 Purpose: Tests for solver, run on data/rooms/sample_room.json and the mock products.
-
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
 """
+
+import copy
+
+import pytest
+
+from backend.schemas.room import Room
+from backend.tests.solver_helpers import door, item, room, sample_room
+from backend.tools.solver.placement import solve
+from backend.tools.solver.rules import check
+
+OWNED = ("x_cm", "y_cm", "rotation_deg")
+
+
+@pytest.fixture(scope="module")
+def sample_result():
+    return solve(sample_room(), seed=0)
+
+
+def test_sample_room_passes_every_rule(sample_result):
+    assert sample_result["room"]["checks"]["all_rules_pass"] is True
+    assert sample_result["room"]["checks"]["failed"] == []
+    assert sample_result["fit_requests"] == []
+
+
+def test_sample_room_under_5_seconds(sample_result):
+    assert sample_result["time_s"] < 5.0
+
+
+def test_output_is_a_valid_room_state(sample_result):
+    Room.model_validate(sample_result["room"])  # the team's schema, extra="forbid"
+
+
+def test_only_positions_and_checks_change(sample_result):
+    before, after = sample_room(), sample_result["room"]
+    for k in before:
+        if k not in ("items", "checks"):
+            assert after[k] == before[k]
+    assert len(after["items"]) == len(before["items"])
+    for b, a in zip(before["items"], after["items"]):
+        for k in b:
+            if k not in OWNED:
+                assert a[k] == b[k], k
+        assert a["x_cm"] is not None and a["y_cm"] is not None and a["rotation_deg"] is not None
+
+
+def test_input_room_is_not_mutated():
+    r = sample_room()
+    snapshot = copy.deepcopy(r)
+    solve(r, seed=3)
+    assert r == snapshot
+
+
+def test_checks_match_an_independent_check(sample_result):
+    outcomes = check(sample_result["room"])
+    applied = [o.id for o in outcomes if o.applies and o.level == "hard"]
+    assert all(o.passed for o in outcomes if o.applies and o.level == "hard")
+    assert [c["id"] for c in sample_result["room"]["checks"]["rules"]] == applied
+
+
+def test_every_item_is_square_to_the_walls(sample_result):
+    for it in sample_result["room"]["items"]:
+        assert it["rotation_deg"] in (0, 90, 180, 270)
+
+
+def test_same_seed_same_layout():
+    assert solve(sample_room(), seed=7)["room"] == solve(sample_room(), seed=7)["room"]
+
+
+def test_keep_items_with_a_position_stay():
+    r = sample_room()
+    r["items"][0].update({"x_cm": 210.0, "y_cm": 111.0, "rotation_deg": 0.0})
+    r["intake"]["keep_items"] = ["p_0001"]
+    res = solve(r, seed=2)
+    b = res["room"]["items"][0]
+    assert (b["x_cm"], b["y_cm"], b["rotation_deg"]) == (210.0, 111.0, 0.0)
+    assert res["room"]["checks"]["all_rules_pass"]
+
+
+def impossible_room():
+    # 200 cm wardrobe + 168 cm bed in a 220 x 300 room, door on the long (east) wall.
+    return room(220, 300, [item("wardrobe", 200, 60, 200, pid="p_0900", price=1800),
+                           item("bed", 168, 212, 105, pid="p_0001", price=3299)], [door("east", 100, 90)])
+
+
+@pytest.fixture(scope="module")
+def impossible_result():
+    return solve(impossible_room(), seed=0)
+
+
+def test_impossible_room_returns_a_fit_request(impossible_result):
+    assert impossible_result["room"]["checks"]["all_rules_pass"] is False
+    (req,) = impossible_result["fit_requests"]
+    assert req.item_index == 1 and req.category == "bed"
+    assert req.max_w_cm is not None and req.max_w_cm < 168
+    assert req.message.startswith("need a bed")
+
+
+def test_fit_request_never_changes_sizes(impossible_result):
+    for b, a in zip(impossible_room()["items"], impossible_result["room"]["items"]):
+        assert (a["w_cm"], a["d_cm"], a["h_cm"]) == (b["w_cm"], b["d_cm"], b["h_cm"])
