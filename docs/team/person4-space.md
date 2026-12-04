@@ -5,16 +5,16 @@
 ## You own
 ### 1. Solver (tool)
 - [ ] Room geometry from the Room state (walls, door swing, window positions, qibla)
-- [ ] Design rules, each a function returning pass/fail:
+- [x] Design rules, each a function returning pass/fail:
   - walkway at least 60 cm
   - door swing clear
   - bed headboard on a solid wall, not under the window
   - prayer spot faces the qibla, with clear space
   - TV at a sensible viewing distance (if present)
   - 5 cm safety margin on all fits
-- [ ] Placement search: score candidate layouts by the rules, keep the best (e.g. simulated annealing)
-- [ ] When an item cannot fit, return a clear request: "need a bench under 160 cm"
-- [ ] Writes `items` (positions) and `checks`
+- [x] Placement search: score candidate layouts by the rules, keep the best (e.g. simulated annealing)
+- [x] When an item cannot fit, return a clear request: "need a bench under 160 cm"
+- [x] Writes `items` (positions) and `checks`
 - [ ] Measure: % of layouts passing all rules, vs letting an LLM place furniture alone
 
 ### 2. Coordinator agent (main agent)
