@@ -20,6 +20,7 @@ services:
       # Live code reload while developing.
       - ./backend:/app/backend
       - ./data:/app/data
+      - ./ml:/app/ml
     depends_on:
       db:
         condition: service_healthy

@@ -83,7 +83,7 @@
 .stepOn, .stepOff { display: flex; gap: 18px; transition: opacity 0.4s; }
 .stepOff { opacity: 0.38; }
 .stepDash { position: relative; flex: 0 0 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
-.stepDashFill { position: absolute; inset-inline: 0; top: 0; background: var(--accent); }
+.stepDashFill { position: absolute; inset: 0; background: var(--accent); transform: scaleY(0); transform-origin: top; will-change: transform; }
 .stepText { display: flex; flex-direction: column; gap: 8px; padding-block: 4px; }
 .stepNum { font-size: 13px; color: var(--accent); font-variant-numeric: tabular-nums; }
 .stepTitle { margin: 0; font-size: clamp(26px, 2.6vw, 36px); line-height: 1.12; }

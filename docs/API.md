@@ -102,11 +102,45 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 
 ## 2. Endpoints
 
-### Rooms
+### Accounts
 | Method | Path | Does | Owner |
 | --- | --- | --- | --- |
-| `POST` | `/rooms` | Create a room from type and dimensions | Ahmed |
-| `GET` | `/rooms/{id}` | Get the full Room state | Ahmed |
+| `POST` | `/auth/signup` | Create an account; returns a token | Ahmed |
+| `POST` | `/auth/signin` | Sign in; returns a token | Ahmed |
+| `GET` | `/auth/me` | The signed-in user | Ahmed |
+| `POST` | `/auth/signout` | Revoke the token used for this call (`204`, no body) | Ahmed |
+
+Send the token on every call that needs a user: `Authorization: Bearer <token>`. Tokens last 30 days.
+Passwords are stored hashed (scrypt); the API never returns them.
+
+`POST /auth/signup` request (`email` is trimmed and lower-cased; `password` 8–128 characters):
+```json
+{"name": "Ahmed", "email": "ahmed@example.com", "password": "at least 8 chars"}
+```
+`POST /auth/signin` request:
+```json
+{"email": "ahmed@example.com", "password": "at least 8 chars"}
+```
+Response of both (`201` for signup, `200` for signin):
+```json
+{
+  "token": "x7Gq...",
+  "token_type": "bearer",
+  "user": {"id": "usr_3f9c1a2b4d5e6f70", "name": "Ahmed", "email": "ahmed@example.com", "created_at": "2026-12-03T12:00:00Z"}
+}
+```
+`GET /auth/me` response: the `user` object above.
+
+A wrong email and a wrong password give the same `invalid_credentials` error, so the API does not reveal which emails have accounts at sign-in.
+
+### Rooms
+A room belongs to the user who created it. The owner is kept in the database (`rooms.user_id`), **not** in the Room state.
+
+| Method | Path | Does | Owner |
+| --- | --- | --- | --- |
+| `POST` | `/rooms` | Create a room from type and dimensions (signed in; the room is yours) | Ahmed |
+| `GET` | `/rooms` | List your saved rooms, most recently changed first (signed in) | Ahmed |
+| `GET` | `/rooms/{id}` | Get the full Room state (signed in; your room only, else `404 room_not_found`) | Ahmed |
 | `POST` | `/rooms/{id}/photos` | Upload photos (multipart); runs opening detection | Person 2 |
 | `PATCH` | `/rooms/{id}/openings` | User confirms or moves openings | Person 2 |
 
@@ -115,6 +149,15 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 {"type": "bedroom", "width_cm": 420, "length_cm": 380, "height_cm": 300, "lat": 24.71, "lng": 46.67}
 ```
 Response: the new Room state (`qibla_deg` computed from lat/lng).
+
+`GET /rooms` response:
+```json
+[
+  {"id": "room_8c41d0e2a7b3f915", "type": "bedroom", "width_cm": 420, "length_cm": 380,
+   "created_at": "2026-12-03T12:00:00Z", "updated_at": "2026-12-03T12:30:00Z"}
+]
+```
+The sample room `room_01` has no owner: any signed-in user can open it as a demo, but it is not in anyone's list.
 
 `POST /rooms/{id}/photos` response:
 ```json
@@ -223,6 +266,9 @@ Every node must emit at least one `step` event. Keep `text` under 140 characters
 | `off_topic` | Assistant request outside the app's scope |
 | `room_not_found` | No room with that id |
 | `invalid_request` | Request body fails validation for any other reason |
+| `unauthorized` | `401`: no token, unknown token or expired token |
+| `invalid_credentials` | `401`: sign-in with a wrong email or password |
+| `email_taken` | `409`: sign-up with an email that already has an account |
 
 ---
 
