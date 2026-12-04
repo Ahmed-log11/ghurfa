@@ -37,7 +37,7 @@ export default function StepShopping({ st, t, lang }: StepProps) {
                     <span className={s.small}>{it.size.filter((n) => n > 1).join(' × ')} {t.cm}</span>
                   </span>
                   <span className={s.price} style={{ fontSize: 15 }}>{money(itemTotal(it), lang)}</span>
-                  {/* TODO(Person 3): product URL from the catalog */}
+                  {/* TODO(Shaden): product URL from the catalog */}
                   <a href="#" className={s.storeLink} onClick={(e) => e.preventDefault()}>{t.atStore}</a>
                 </div>
               ))}

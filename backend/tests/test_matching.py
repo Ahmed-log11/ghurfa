@@ -1,7 +1,7 @@
 """
 test_matching.py
 
-Owner: Person 3 (Products)
+Owner: Shaden (Products)
 Purpose: Tests for the catalog loader and matching tools, run on data/rooms/sample_room.json,
 the mock products, and small temporary catalogs for edge cases.
 """

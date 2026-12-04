@@ -1,7 +1,7 @@
 """
 catalog.py
 
-Owner: Person 3 (Products)
+Owner: Shaden (Products)
 Purpose: Load and validate the product catalog (data/catalog/products.csv).
 Every size and price the app shows comes from here, never from an LLM.
 

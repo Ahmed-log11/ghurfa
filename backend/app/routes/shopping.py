@@ -1,7 +1,7 @@
 """
 shopping.py
 
-Owner: Person 3 (Products)
+Owner: Shaden (Products)
 Purpose: GET /rooms/{id}/shopping, POST /rooms/{id}/shopping/swap.
 Writes (Room state): budget, items
 

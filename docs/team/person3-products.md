@@ -1,4 +1,4 @@
-# Person 3 — Products
+# Shaden — Products
 
 **Role:** turns the user's taste into real products that fit, look good together and stay on budget.
 

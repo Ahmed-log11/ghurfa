@@ -1,7 +1,7 @@
 """
 stylist.py
 
-Owner: Person 3 (Products)
+Owner: Shaden (Products)
 Purpose: Stylist agent: picks products with reasons, asks a clarifying question if taste conflicts, answers Coordinator requests for alternatives.
 Reads (Room state): room, style_dna, intake, checks
 Writes (Room state): items (selection)

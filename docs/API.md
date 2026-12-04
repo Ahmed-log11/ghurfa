@@ -77,10 +77,36 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 | `openings` | Room scout node (Person 2); user confirms on screen 2 |
 | `style_dna` | Taste tools (Ahmed) |
 | `intake` | Coordinator (Person 4) |
-| `items` (selection) | Stylist (Person 3) |
+| `items` (selection) | Stylist (Shaden) |
 | `items` (positions), `checks` | Solver (Person 4) |
-| `budget` | Budget tool (Person 3) |
+| `budget` | Budget tool (Shaden) |
 | `renders` | Render node (Person 2) |
+
+### `budget.suggestions`
+Written by the Budget tool. Each entry is one cheaper swap; every number is from the catalog.
+
+```json
+{
+  "product_id": "p_0003", "item_indexes": [1, 2], "category": "nightstand",
+  "alternative_id": "p_3015", "price_sar": 349, "alternative_price_sar": 199,
+  "saving_sar": 300, "shared_styles": ["japandi"], "fit": "smaller",
+  "reason": "Same japandi style, 300 SAR less for 2 items, no bigger than the current one"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `product_id` | Current product |
+| `item_indexes` | Positions in `items` it replaces (identical items are swapped together) |
+| `category` | Same for both products |
+| `alternative_id` | Suggested product |
+| `price_sar`, `alternative_price_sar` | Price of one current / one alternative product |
+| `saving_sar` | Saving for all `item_indexes` together |
+| `shared_styles` | Style tags both products carry (at least one) |
+| `fit` | `smaller` (no bigger in width and depth) or `solver` (layout re-solved, all rules pass) |
+| `reason` | One-line text from a template, not an LLM |
+
+Owned items (`intake.keep_items`) are never swapped and not counted in `total_sar`.
 
 ### Coordinates
 - Origin (0, 0) is the **north-west corner** of the room, seen from above.
@@ -159,8 +185,8 @@ Response: updated `style_dna`.
 | `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Person 4 (route), Ahmed (graph + events) |
 | `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
 | `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
-| `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Person 3 |
-| `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Person 3 |
+| `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Shaden |
+| `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Shaden |
 | `POST` | `/assist` | Side assistant on any screen | Ahmed |
 
 `POST /rooms/{id}/edit` request and response:

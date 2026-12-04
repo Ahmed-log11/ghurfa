@@ -67,7 +67,7 @@ If you change your files, update the "Your files" table above so the docs stay t
 ## Depends on
 - Ahmed: Room state schema, node template, graph, mock data
 - Person 2: openings
-- Person 3: selected items
+- Shaden: selected items
 
 ## Done means
 - The mock room gets a layout where every rule passes, with measured gaps shown on the plan

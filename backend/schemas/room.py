@@ -203,7 +203,7 @@ class Checks(StateModel):
 class Budget(StateModel):
     total_sar: float = Field(ge=0)
     limit_sar: float = Field(gt=0)
-    # Shape not defined in docs/API.md yet: Person 3 to define.
+    # Shape: see "budget.suggestions" in docs/API.md (Shaden).
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
 
 
