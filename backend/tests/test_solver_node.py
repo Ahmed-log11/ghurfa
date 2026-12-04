@@ -105,3 +105,23 @@ def test_runs_inside_a_langgraph_graph(room):
     assert isinstance(final["room"], Room)
     assert final["room"].checks.all_rules_pass
     assert [e.node for e in final["events"]] == [NODE]
+
+
+def test_fit_requests_go_to_the_stylist(room):
+    # the graph state carries fit_requests (Solver -> Stylist): filled when a piece does not fit
+    small = make_room(220, 300, [item("wardrobe", 200, 60, 200, pid="p_9001", price=1800),
+                                 item("bed", 168, 212, 105, pid="p_9002", price=3299)], [door("east", 100)])
+    data = room.model_dump(by_alias=True)
+    data["room"].update(small["room"])
+    data.update(openings=small["openings"], items=small["items"], checks=None)
+    tight = Room.model_validate(data)
+    reqs = solver({**initial_state(tight), "fit_requests": []})["fit_requests"]
+    assert reqs
+    for r in reqs:
+        assert {"item_index", "category", "max_w_cm", "max_d_cm"} <= set(r)
+        assert r["category"] == tight.items[r["item_index"]].category
+
+    # everything fits: the list is cleared
+    assert solver({**initial_state(_unplaced(room)), "fit_requests": [reqs[0]]})["fit_requests"] == []
+    # a graph state without the key gets none back
+    assert "fit_requests" not in solver(initial_state(_unplaced(room)))

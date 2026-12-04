@@ -6,6 +6,8 @@ Purpose: Solver node: places every selected item in the room (centimetres) and c
 every hard design rule. When something does not fit it says what would fit instead.
 Reads (Room state): room, openings, intake.keep_items, items
 Writes (Room state): items (x_cm, y_cm, rotation_deg only), checks
+Writes (graph state): fit_requests, the pieces that do not fit (FitRequest.as_dict()), for the
+Stylist; [] when everything fits. Only when the graph state has that key (backend/graph/state.py).
 
 The work is done by backend/tools/solver (placement search + design rules). This node only
 turns the GraphState into a solver call, keeps the best of MAX_RETRIES runs, and tells
@@ -62,9 +64,16 @@ def solver(state: GraphState) -> dict:
     """GraphState in, partial update out: new item positions and the rule checks."""
     room = state["room"]
     if not room.items:
-        return node_update(NODE, room, events=[step(NODE, LABEL, "No furniture picked yet, nothing to place.")])
+        out = node_update(NODE, room, events=[step(NODE, LABEL, "No furniture picked yet, nothing to place.")])
+        return _with_fit_requests(state, out, [])
 
     res = _best_layout(room.model_dump(by_alias=True))
     placed = res["room"]
     events = [step(NODE, LABEL, fit(t)) for t in _summary(res)]
-    return node_update(NODE, room, events=events, items=placed["items"], checks=placed["checks"])
+    out = node_update(NODE, room, events=events, items=placed["items"], checks=placed["checks"])
+    return _with_fit_requests(state, out, [r.as_dict() for r in res["fit_requests"]])
+
+
+def _with_fit_requests(state: GraphState, out: dict, requests: list[dict]) -> dict:
+    """Hand the pieces that do not fit to the Stylist, if the graph state carries fit_requests."""
+    return {**out, "fit_requests": requests} if "fit_requests" in state else out
