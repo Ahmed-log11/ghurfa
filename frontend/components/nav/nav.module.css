@@ -1,0 +1,128 @@
+.nav {
+  position: fixed; inset-inline: 0; top: 0; z-index: 40;
+  background: rgba(34, 42, 26, 0.84);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+}
+/* App screens: solid green, no see-through over light pages */
+.navSolid { background: var(--bg); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.bar {
+  max-width: 1440px; margin: 0 auto; height: 76px;
+  /* Three columns, equal sides: the links stay in the true centre whatever the sides hold */
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 20px;
+  padding: 0 clamp(18px, 4vw, 48px);
+}
+
+.logo { display: flex; align-items: baseline; gap: 8px; text-decoration: none; justify-self: start; }
+.logoAr { font-family: var(--font-ar); font-size: 26px; font-weight: 600; color: var(--accent); }
+.logoEn { font-family: var(--font-display); font-size: 23px; color: var(--text); }
+
+.links { display: flex; align-items: center; gap: 28px; }
+.link {
+  position: relative; color: var(--muted); text-decoration: none; font-size: 14px; padding: 6px 0;
+  transition: color 0.2s;
+}
+.link:hover { color: var(--text); }
+.link::after {
+  content: ''; position: absolute; inset-inline: 0; bottom: 0; height: 1px; background: var(--accent);
+  transform: scaleX(0); transition: transform 0.3s;
+}
+.linkOn { color: var(--text); }
+.linkOn::after { transform: scaleX(1); }
+.count {
+  display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px;
+  margin-inline-start: 4px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line);
+  font-size: 11px; color: var(--text);
+}
+
+.actions { display: flex; align-items: center; gap: 14px; justify-self: end; }
+.lang {
+  background: transparent; border: 0; color: var(--muted); font: inherit; font-size: 14px; cursor: pointer;
+  padding: 8px 4px; min-height: 40px;
+}
+.lang:hover { color: var(--text); }
+.signIn { color: var(--text); text-decoration: none; font-size: 14px; padding: 8px 4px; }
+.signIn:hover { color: var(--accent); }
+.cta {
+  background: var(--accent); color: var(--on-accent); border: 0; cursor: pointer;
+  font: inherit; font-size: 14px; font-weight: 600; border-radius: 999px; padding: 11px 20px; min-height: 44px;
+  white-space: nowrap; transition: background 0.2s;
+}
+.cta:hover { background: #E4EAD3; }
+
+.resume {
+  display: inline-flex; align-items: center; gap: 10px; padding: 5px 16px 5px 5px; min-height: 44px;
+  border-radius: 999px; background: var(--accent); color: var(--on-accent); text-decoration: none;
+  font-size: 14px; font-weight: 600; white-space: nowrap;
+}
+:global([dir='rtl']) .resume { padding: 5px 5px 5px 16px; }
+.thumb {
+  width: 34px; height: 34px; border-radius: 999px; flex: 0 0 auto;
+  background: url('/landing/rooms/bedroom.webp') center / cover, var(--surface);
+}
+
+.avatarWrap { position: relative; }
+.avatar {
+  width: 40px; height: 40px; border-radius: 50%; border: 1px solid var(--line); cursor: pointer;
+  background: var(--secondary); color: var(--on-accent); font: inherit; font-weight: 600; font-size: 15px;
+}
+.dropdown {
+  position: absolute; top: calc(100% + 10px); inset-inline-end: 0; min-width: 220px; z-index: 50;
+  display: flex; flex-direction: column; padding: 8px; border-radius: 16px;
+  background: var(--surface); border: 1px solid var(--line); box-shadow: 0 18px 40px rgba(10, 14, 6, 0.4);
+}
+.dropdown a, .dropdown button {
+  display: block; text-align: start; padding: 10px 12px; border-radius: 10px; color: var(--text);
+  text-decoration: none; font: inherit; font-size: 14px; background: transparent; border: 0; cursor: pointer;
+}
+.dropdown a:hover, .dropdown button:hover { background: rgba(214, 222, 192, 0.08); }
+.dropdown hr { border: 0; border-top: 1px solid var(--line); margin: 6px 4px; }
+
+/* The measure line */
+.ruler { position: relative; height: 8px; max-width: 1440px; margin: 0 auto; padding: 0 clamp(18px, 4vw, 48px); }
+.ticks {
+  position: absolute; inset-inline: clamp(18px, 4vw, 48px); top: 0; height: 6px;
+  border-top: 1px solid var(--line);
+  background:
+    repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 60px) top / 100% 6px no-repeat,
+    repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px 12px) top / 100% 3px no-repeat;
+}
+.rulerFill {
+  position: absolute; inset-inline: clamp(18px, 4vw, 48px); top: 0; height: 2px; background: var(--twist);
+  transform: scaleX(0); transform-origin: left; will-change: transform;
+}
+:global([dir='rtl']) .rulerFill { transform-origin: right; }
+
+.dashes { display: flex; gap: 5px; max-width: 1440px; margin: 0 auto; padding: 0 clamp(18px, 4vw, 48px) 6px; }
+.dash, .dashOn { flex: 1; height: 3px; border-radius: 2px; background: var(--line); }
+.dashOn { background: var(--accent); }
+
+.burger {
+  display: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line);
+  background: transparent; color: var(--text); cursor: pointer; align-items: center; justify-content: center;
+}
+
+.sheet {
+  position: fixed; inset: 0; z-index: 60; background: var(--bg);
+  display: flex; flex-direction: column; padding: 22px 24px 32px; gap: 28px;
+}
+.sheetClose {
+  align-self: flex-end; background: transparent; border: 1px solid var(--line); color: var(--text);
+  font: inherit; font-size: 14px; border-radius: 999px; padding: 10px 18px; min-height: 44px; cursor: pointer;
+}
+.sheetLinks { display: flex; flex-direction: column; gap: 18px; }
+.sheetLinks a { color: var(--text); text-decoration: none; font-size: 30px; font-family: var(--font-display); }
+:global([lang='ar']) .sheetLinks a { font-family: var(--font-ar); font-size: 26px; }
+.sheetActions { display: flex; gap: 20px; align-items: center; margin-top: auto; }
+
+@media (max-width: 900px) {
+  .bar { grid-template-columns: 1fr auto; height: 68px; }
+  .links, .signIn, .lang { display: none; }
+  .sheetActions .signIn, .sheetActions .lang { display: inline-flex; }
+  .burger { display: inline-flex; }
+  .avatarWrap { display: none; }
+}
+@media (max-width: 420px) {
+  .logoEn { display: none; }
+  .resume span:last-child { max-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+}

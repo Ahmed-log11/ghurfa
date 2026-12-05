@@ -5,6 +5,6 @@
 .venv
 frontend
 node_modules
-ml
+ml/**/*.ipynb
 data/catalog/models
 data/catalog/images
