@@ -38,6 +38,15 @@ CLIP_WEIGHT = 0.5  # share of the final score from CLIP, once CLIP scores are pa
 # Filters in the order they run. Each dropped product is counted under the first one it fails.
 FILTERS = ("room_type", "fits", "price", "seats", "excluded", "unverified")
 
+# A rug must suit the room, not just fit in it: no runners or mats in place of a room rug.
+RUG_MIN_SIDE_CM = 140      # shorter side
+RUG_MIN_FLOOR_SHARE = 0.10  # of the room's floor area
+
+
+def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
+    floor = room.room.width_cm * room.room.length_cm
+    return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
+
 
 # ---------------------------------------------------------------------------
 # Scoring
@@ -138,6 +147,7 @@ def match(
     category: str,
     *,
     max_price_sar: float | None = None,
+    min_price_sar: float | None = None,
     min_seats: int | None = None,
     exclude_ids: tuple[str, ...] | list[str] = (),
     include_unverified: bool = False,
@@ -158,6 +168,10 @@ def match(
     elif not limits["limits"][category]["options"]:
         notes.append(f"no free space left for any {category}")
 
+    if category == "rug":
+        notes.append(f"rugs shorter than {RUG_MIN_SIDE_CM} cm on a side or under "
+                     f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor are left out (counted as fits)")
+
     excluded = set(exclude_ids)
     kept: list[Product] = []
     for p in pool:
@@ -165,7 +179,11 @@ def match(
             dropped["room_type"] += 1
         elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
+        elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+            dropped["fits"] += 1
         elif max_price_sar is not None and p.price_sar > max_price_sar:
+            dropped["price"] += 1
+        elif min_price_sar is not None and p.price_sar < min_price_sar:
             dropped["price"] += 1
         elif min_seats is not None and (p.seats is None or p.seats < min_seats):
             dropped["seats"] += 1
@@ -272,6 +290,8 @@ class MatchProductsIn(BaseModel):
 
     category: Category
     max_price_sar: float | None = Field(default=None, gt=0, description="Drop products above this price.")
+    min_price_sar: float | None = Field(default=None, gt=0,
+                                        description="Drop products below this price, to see better pieces when the budget allows.")
     min_seats: int | None = Field(default=None, ge=1, le=20, description="Seating only: at least this many seats.")
     exclude_ids: list[str] = Field(default_factory=list, max_length=200,
                                    description="Product ids to leave out (already rejected or picked).")
@@ -310,8 +330,10 @@ def _known(ids: list[str]) -> None:
     name="match_products",
     description=(
         "Ranked shortlist of catalog products for one category in the current room. "
-        "Keeps only products for this room type that fit the room, within max price and seats, "
-        "best match to the user's taste first (ties: cheaper first). "
+        "Keeps only products for this room type that fit the room, "
+        "within min/max price and seats, best match to the user's taste first (ties: cheaper "
+        "first, so use min_price_sar to see higher-end pieces). Rugs too small for the room are "
+        "left out. "
         "`dropped` says how many each filter removed, to explain an empty list. "
         "Sizes and prices in the result are the catalog's: quote them exactly."
     ),
@@ -321,7 +343,8 @@ def _known(ids: list[str]) -> None:
 def match_products(args: MatchProductsIn) -> MatchResult:
     _check_ids(args.exclude_ids)
     return match(
-        current_room(), args.category, max_price_sar=args.max_price_sar, min_seats=args.min_seats,
+        current_room(), args.category, max_price_sar=args.max_price_sar,
+        min_price_sar=args.min_price_sar, min_seats=args.min_seats,
         exclude_ids=args.exclude_ids, include_unverified=args.include_unverified, limit=args.limit,
     )
 

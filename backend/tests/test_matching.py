@@ -206,6 +206,40 @@ def test_over_budget_is_dropped(room):
     assert ids(match(room, "bed", max_price_sar=3299)) == ["p_0001"]  # limit is inclusive
 
 
+def test_min_price_shows_better_pieces(room, tmp_path):
+    write_catalog(tmp_path, [row("p_0001", "nightstand", 45, 40, 199),
+                             row("p_0002", "nightstand", 45, 40, 899)])
+    assert ids(match(room, "nightstand")) == ["p_0001", "p_0002"]  # cheaper first among equals
+    res = match(room, "nightstand", min_price_sar=500)
+    assert ids(res) == ["p_0002"] and res.dropped.price == 1
+    assert ids(match(room, "nightstand", min_price_sar=899)) == ["p_0002"]  # inclusive
+    with room_context(room):
+        out = registry.call("match_products", {"category": "nightstand", "min_price_sar": 500})
+    assert [c.product_id for c in out.candidates] == ["p_0002"]
+
+
+@pytest.mark.parametrize("w,d,kept", [
+    (80, 230, False),    # runner: short side under 140 cm
+    (120, 180, False),   # small rug
+    (140, 100, False),   # short side 100
+    (140, 200, True),    # 2.8 m² of a 16 m² floor
+    (200, 290, True),
+])
+def test_rug_must_suit_the_room(room, tmp_path, w, d, kept):
+    write_catalog(tmp_path, [row("p_0001", "rug", w, d, 299, h=1)])
+    res = match(room, "rug")
+    assert (ids(res) == ["p_0001"]) is kept
+    assert res.dropped.fits == (0 if kept else 1)
+    assert any("rugs shorter than 140 cm" in n for n in res.notes)
+
+
+def test_rug_share_grows_with_the_room(room, tmp_path):
+    """160x230 (3.7 m²) suits a 16 m² bedroom but not a 48 m² majlis (under 10%)."""
+    write_catalog(tmp_path, [row("p_0001", "rug", 160, 230, 299, h=1)])
+    assert ids(match(empty_room(room, 400, 400), "rug")) == ["p_0001"]
+    assert ids(match(empty_room(room, 600, 800), "rug")) == []
+
+
 def test_seats_filter(majlis, tmp_path):
     write_catalog(tmp_path, [
         row("p_3001", "sofa", 200, 90, 3000, seats=3),
