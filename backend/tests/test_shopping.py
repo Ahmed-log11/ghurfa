@@ -10,6 +10,7 @@ The routes are mounted on a test app, so this does not depend on main.py.
 import copy
 import csv
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pytest
@@ -19,12 +20,15 @@ from fastapi.testclient import TestClient
 from backend.app import store
 from backend.app.errors import register_error_handlers
 from backend.app.routes import shopping
+from backend.app.routes.auth import current_user
+from backend.schemas.api import User
 from backend.schemas.room import Room
 from backend.tools import budget as budget_mod
 from backend.tools.catalog import COLUMNS, MOCK_CATALOG, get_catalog, use_catalog
 
 SAMPLE = Path(__file__).resolve().parents[2] / "data" / "rooms" / "sample_room.json"
 ROOM_ID = "room_shoptest"
+OWNER = "u_owner"
 
 
 @pytest.fixture(autouse=True)
@@ -41,26 +45,39 @@ def no_solver(monkeypatch):
     monkeypatch.setattr(budget_mod, "try_product", fail)
 
 
-@pytest.fixture
-def client() -> TestClient:
+def as_user(user_id: str):
+    return lambda: User(id=user_id, name="Test", email=f"{user_id}@example.com",
+                        created_at=datetime.now(timezone.utc))
+
+
+def make_app(user_id: str | None = OWNER) -> FastAPI:
     app = FastAPI()
     register_error_handlers(app)
     app.include_router(shopping.router, prefix="/api")
-    return TestClient(app)
+    if user_id:
+        app.dependency_overrides[current_user] = as_user(user_id)
+    return app
+
+
+@pytest.fixture
+def client() -> TestClient:
+    """Signed in as the room's owner."""
+    return TestClient(make_app())
 
 
 def put_room(**intake) -> Room:
-    """A copy of the sample room under its own id, so the seeded room_01 is never touched."""
+    """A copy of the sample room under its own id, owned by OWNER."""
     data = json.loads(SAMPLE.read_text(encoding="utf-8"))
     data["id"] = ROOM_ID
     data["intake"].update(intake)
-    return store.save_room(Room.model_validate(data))
+    return store.create_room(Room.model_validate(data), OWNER)
 
 
 @pytest.fixture(autouse=True)
-def cleanup():
+def fresh_db():
+    """Every test gets its own empty in-memory database."""
+    store.init_db("sqlite://", seed=False)
     yield
-    store._rooms.pop(ROOM_ID, None)
 
 
 def row(pid, category, w, d, price, tags, **kw) -> dict:
@@ -133,7 +150,12 @@ def test_over_budget_shows_a_negative_remainder(client):
 def test_routes_are_mounted_in_the_app():
     from backend.app.main import app
 
-    r = TestClient(app).get("/api/rooms/room_01/shopping")  # seeded sample room, read only
+    store.init_db("sqlite://")  # seeds room_01, the ownerless demo room
+    app.dependency_overrides[current_user] = as_user(OWNER)
+    try:
+        r = TestClient(app).get("/api/rooms/room_01/shopping")  # read only
+    finally:
+        app.dependency_overrides.pop(current_user, None)
     assert r.status_code == 200 and r.json()["total_sar"] == 7244
     paths = app.openapi()["paths"]
     assert "/api/rooms/{room_id}/shopping" in paths and "/api/rooms/{room_id}/shopping/swap" in paths
@@ -151,6 +173,30 @@ def test_suggestion_carries_the_alternatives_catalog_details(client, tmp_path):
 def test_unknown_room(client):
     r = client.get("/api/rooms/nope/shopping")
     assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+
+
+def test_someone_elses_room_looks_missing():
+    put_room()
+    other = TestClient(make_app("u_other"))
+    r = other.get(f"/api/rooms/{ROOM_ID}/shopping")
+    assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+    r = swap(other, {"product_id": "p_1001", "alternative_id": "p_1002"})
+    assert r.status_code == 404
+    assert store.get_room(ROOM_ID) == put_room_unchanged()
+
+
+def put_room_unchanged() -> Room:
+    data = json.loads(SAMPLE.read_text(encoding="utf-8"))
+    data["id"] = ROOM_ID
+    return Room.model_validate(data)
+
+
+def test_signed_out_is_401():
+    put_room()
+    anon = TestClient(make_app(None))
+    assert anon.get(f"/api/rooms/{ROOM_ID}/shopping").status_code == 401
+    r = swap(anon, {"product_id": "p_1001", "alternative_id": "p_1002"})
+    assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
 
 
 def test_product_missing_from_the_catalog(client, tmp_path):

@@ -14,12 +14,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from backend.app import store
 from backend.app.errors import ApiError
-from backend.schemas.api import ErrorResponse
+from backend.app.routes.auth import current_user
+from backend.schemas.api import ErrorResponse, User
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Room
 from backend.tools.budget import SwapError, Suggestion, apply_swap, budget_report
 from backend.tools.catalog import get_catalog
@@ -147,10 +148,11 @@ def _missing_products(room: Room) -> None:
 @router.get(
     "/{room_id}/shopping",
     response_model=ShoppingList,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
+               409: {"model": ErrorResponse}},
 )
-def get_shopping(room_id: str) -> ShoppingList:
-    room = store.get_room(room_id)
+def get_shopping(room_id: str, user: User = Depends(current_user)) -> ShoppingList:
+    room = store.get_room_for_user(room_id, user.id)
     _missing_products(room)
     return shopping_list(room)
 
@@ -158,12 +160,13 @@ def get_shopping(room_id: str) -> ShoppingList:
 @router.post(
     "/{room_id}/shopping/swap",
     response_model=SwapResponse,
-    responses={404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
-               422: {"model": ErrorResponse}},
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse},
+               409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
 )
-def swap(room_id: str, body: SwapRequest) -> SwapResponse:
-    """The user's click on a suggestion is the confirmation: the swap is saved right away."""
-    room = store.get_room(room_id)
+def swap(room_id: str, body: SwapRequest, user: User = Depends(current_user)) -> SwapResponse:
+    """The user's click on a suggestion is the confirmation: the swap is saved right away.
+    Only the room's owner can see or change it (someone else's room is a 404)."""
+    room = store.get_room_for_user(room_id, user.id)
     _missing_products(room)
     before = shopping_list(room).total_sar
     try:
