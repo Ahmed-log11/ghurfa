@@ -19,6 +19,10 @@ How each product is embedded:
   are embedded and averaged, then L2-normalised. Same model and code path as the user's
   taste vector (ml/taste/style_dna.py: CLIP_MODEL_ID, ClipEmbedder), so they are comparable.
 - text: "<name>, <category>" through CLIP's text encoder, L2-normalised.
+- tone: colour of the piece in its main photo, ignoring the white background:
+  lightness 0 (black) .. 1 (white) and warmth -1 (blue) .. 1 (orange/wood). Whole-photo CLIP
+  similarity follows shape more than colour, so wood-tone matching uses this instead.
+  None when the photo has almost no white background (a room shot) or almost no product.
 - Products with no image file are reported and left out.
 - Re-runs reuse a product's vectors while its images and name are unchanged (fingerprint),
   so adding products to the catalog only embeds the new ones.
@@ -71,6 +75,37 @@ def mean_vector(vectors: list[list[float]]) -> list[float]:
     return normalise([sum(col) / len(vectors) for col in zip(*vectors)])
 
 
+Tone = tuple[float, float]   # (lightness 0..1, warmth -1..1)
+
+BACKGROUND_MIN = 235         # a pixel whose darkest channel is above this counts as background
+TONE_FOREGROUND = (0.03, 0.92)  # outside this share of product pixels, the photo can't be read
+
+
+def image_tone(data: bytes) -> Tone | None:
+    """Median lightness and mean warmth of the non-white pixels of a product photo."""
+    import io
+
+    from PIL import Image, ImageChops, ImageStat
+
+    im = Image.open(io.BytesIO(data)).convert("RGB")
+    im.thumbnail((160, 160))
+    r, g, b = im.split()
+    darkest = ImageChops.darker(ImageChops.darker(r, g), b)
+    mask = darkest.point(lambda v: 255 if v <= BACKGROUND_MIN else 0)
+    share = sum(mask.histogram()[255:]) / (im.width * im.height)
+    if not TONE_FOREGROUND[0] <= share <= TONE_FOREGROUND[1]:
+        return None
+    hist = im.convert("L").histogram(mask=mask)
+    half, seen, median = sum(hist) / 2, 0, 0
+    for value, n in enumerate(hist):
+        seen += n
+        if seen >= half:
+            median = value
+            break
+    mr, _, mb = ImageStat.Stat(im, mask=mask).mean
+    return round(median / 255, 3), round((mr - mb) / 255, 3)
+
+
 @dataclass
 class CatalogEmbeddings:
     model_id: str
@@ -80,9 +115,12 @@ class CatalogEmbeddings:
     text: list[list[float]] = field(default_factory=list)
     n_images: list[int] = field(default_factory=list)
     fingerprints: list[str] = field(default_factory=list)
+    tones: list[Tone | None] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         self._index = {pid: i for i, pid in enumerate(self.ids)}
+        if not self.tones:
+            self.tones = [None] * len(self.ids)
 
     def __contains__(self, product_id: str) -> bool:
         return product_id in self._index
@@ -98,6 +136,10 @@ class CatalogEmbeddings:
         i = self._index.get(product_id)
         return None if i is None else self.text[i]
 
+    def tone(self, product_id: str) -> Tone | None:
+        i = self._index.get(product_id)
+        return None if i is None else self.tones[i]
+
     def fingerprint(self, product_id: str) -> str | None:
         i = self._index.get(product_id)
         return None if i is None else self.fingerprints[i]
@@ -109,7 +151,8 @@ class CatalogEmbeddings:
             raise ValueError("every vector must have `dims` values")
         data_path.write_bytes(struct.pack(f"<{len(rows) * self.dims}e", *(x for r in rows for x in r)))
         meta = {"format": FORMAT_VERSION, "model_id": self.model_id, "dims": self.dims,
-                "ids": self.ids, "n_images": self.n_images, "fingerprints": self.fingerprints}
+                "ids": self.ids, "n_images": self.n_images, "fingerprints": self.fingerprints,
+                "tones": [None if t is None else list(t) for t in self.tones]}
         meta_path.write_text(json.dumps(meta, separators=(",", ":")) + "\n", encoding="utf-8")
         return meta_path, data_path
 
@@ -124,8 +167,10 @@ class CatalogEmbeddings:
             raise ValueError("embeddings data does not match its index (re-run embed_catalog)")
         flat = struct.unpack(f"<{2 * n * d}e", raw)
         rows = [list(flat[i * d:(i + 1) * d]) for i in range(2 * n)]
+        tones = [None if t is None else (t[0], t[1]) for t in meta.get("tones", [None] * n)]
         return cls(model_id=meta["model_id"], dims=d, ids=meta["ids"], image=rows[:n],
-                   text=rows[n:], n_images=meta["n_images"], fingerprints=meta["fingerprints"])
+                   text=rows[n:], n_images=meta["n_images"], fingerprints=meta["fingerprints"],
+                   tones=tones)
 
 
 @lru_cache(maxsize=4)
@@ -181,9 +226,11 @@ class BuildReport:
     bad_images: list[str] = field(default_factory=list)     # file names that could not be read
     seconds: float = 0.0
 
+    no_tone: int = 0
+
     def summary(self) -> str:
         return (f"embedded {self.embedded}, reused {self.reused}, no image {len(self.no_image)}, "
-                f"unreadable images {len(self.bad_images)}, {self.seconds:.0f}s")
+                f"unreadable images {len(self.bad_images)}, no tone {self.no_tone}, {self.seconds:.0f}s")
 
 
 def _embed_images(embedder: Embedder, files: list[Path], report: BuildReport,
@@ -215,6 +262,7 @@ def build(catalog: Catalog, embedder: Embedder, *, images_dir: Path = IMAGES_DIR
         previous = None  # other model: nothing is comparable, embed everything again
 
     keep: dict[str, tuple[list[float], list[float], int, str]] = {}
+    tones: dict[str, Tone | None] = {}
     todo: list[tuple[Product, list[Path], str]] = []
     for p in sorted(catalog, key=lambda p: p.product_id):
         files = product_images(p, images_dir)
@@ -222,6 +270,10 @@ def build(catalog: Catalog, embedder: Embedder, *, images_dir: Path = IMAGES_DIR
             report.no_image.append(p.product_id)
             continue
         fp = fingerprint(files, product_text(p))
+        try:
+            tones[p.product_id] = image_tone(files[0].read_bytes())
+        except Exception:
+            tones[p.product_id] = None
         if previous is not None and previous.fingerprint(p.product_id) == fp:
             keep[p.product_id] = (previous.image_vector(p.product_id), previous.text_vector(p.product_id),
                                   len(files), fp)
@@ -251,8 +303,10 @@ def build(catalog: Catalog, embedder: Embedder, *, images_dir: Path = IMAGES_DIR
     dims = len(keep[ids[0]][0]) if ids else 512
     emb = CatalogEmbeddings(model_id=embedder.model_id, dims=dims, ids=ids,
                             image=[keep[i][0] for i in ids], text=[keep[i][1] for i in ids],
-                            n_images=[keep[i][2] for i in ids], fingerprints=[keep[i][3] for i in ids])
+                            n_images=[keep[i][2] for i in ids], fingerprints=[keep[i][3] for i in ids],
+                            tones=[tones.get(i) for i in ids])
     report.no_image.sort()
+    report.no_tone = sum(t is None for t in emb.tones)
     report.seconds = time.time() - t0
     return emb, report
 
