@@ -24,11 +24,17 @@ Graph state it uses besides the Room:
 - questions: when the Style DNA mixes clashing styles and intake.style_lead is not set, it asks
   which style should lead (answer saved to intake.style_lead) and picks with the top style meanwhile.
   Once answered, picking uses lead_style(...); the Room's style_dna itself is never changed.
+- solver_runs (graph bookkeeping): when the graph comes back after the Solver with failed
+  checks and no fit_requests, the Stylist makes the set lighter, one change per try
+  (lighten_for_layout): leave out one optional piece, else a smaller piece of the same
+  category and style. Owned items, rugs and prayer mats are never touched; the Solver checks
+  the result again.
 """
 
 from __future__ import annotations
 
 import logging
+from collections import Counter
 
 from pydantic import ValidationError
 
@@ -39,14 +45,17 @@ from backend.nodes.stylist_agent import (  # noqa: F401  (re-exported for caller
 )
 from backend.schemas.room import Room
 from backend.tools.catalog import get_catalog
-from backend.tools.matching import room_context, to_item
+from backend.tools.matching import match, room_context, to_item
 from backend.tools.selection import (
     FitRequestIn, Pick, answer_fit_request, check_selection, fallback_picks, lead_style,
-    numbers_ok, selection_items, taste_conflict,
+    numbers_ok, room_plan, selection_items, taste_conflict,
 )
 
 NODE = "stylist"
 LABEL = "Stylist"
+SHRINK = 0.85        # a smaller replacement takes at most this share of the old floor space
+NEVER_DROP = {"sofa"}  # majlis seats depend on them
+FLAT = {"rug", "prayer_mat"}  # lie on the floor: removing them frees no walking space
 
 log = logging.getLogger(__name__)
 
@@ -123,11 +132,74 @@ def answer_fit_requests(state: GraphState) -> dict:
     return {**out, "fit_requests": []}
 
 
+def _footprint(w: float, d: float) -> float:
+    return w * d
+
+
+def _layout_failed(state: GraphState) -> bool:
+    """Back from the Solver (the graph counts its runs) with a layout that broke a rule."""
+    room = state["room"]
+    return bool(state.get("solver_runs")) and bool(room.items) and         room.checks is not None and not room.checks.all_rules_pass
+
+
+def _smaller(room: Room, index: int) -> str | None:
+    """A smaller catalog product for room.items[index]: same category, same style first."""
+    item = room.items[index]
+    catalog = get_catalog()
+    current = catalog.get(item.product_id) if item.product_id in catalog else None
+    styles = set(current.style_tags) if current else set()
+    limit = SHRINK * _footprint(item.w_cm, item.d_cm)
+    taken = {it.product_id for it in room.items}
+    res = match(room, item.category, exclude_ids=sorted(taken), limit=50)
+    pool = [c for c in res.candidates if _footprint(c.w_cm, c.d_cm) <= limit]
+    if not pool:
+        return None
+    pool.sort(key=lambda c: (not (styles & set(c.style_tags)), -c.score, abs(c.price_sar - item.price_sar)))
+    return pool[0].product_id
+
+
+def lighten_for_layout(state: GraphState) -> dict:
+    """The layout broke a rule and the Solver named no item: make one change that frees floor
+    space. First leave out one optional piece (biggest first), else swap the biggest piece for a
+    smaller one. Owned items are never touched. Returns the items unplaced for the Solver."""
+    room = state["room"]
+    rules = ", ".join(r.replace("_", " ") for r in room.checks.failed) or "a layout rule"
+    events = [step(NODE, LABEL, fit(f"The layout broke {rules}: freeing up floor space."))]
+    owned = set(room.intake.keep_items) if room.intake else set()
+    mins = {n.category: n.min_qty for n in room_plan(room).needs}
+    buyable = [(i, it) for i, it in enumerate(room.items)
+               if it.product_id not in owned and it.category not in FLAT]
+    counts = Counter(it.category for _, it in buyable)
+    by_size = sorted(buyable, key=lambda p: -_footprint(p[1].w_cm, p[1].d_cm))
+
+    for i, it in by_size:
+        if it.category not in NEVER_DROP and counts[it.category] > mins.get(it.category, 0):
+            items = [x for j, x in enumerate(room.items) if j != i]
+            events.append(step(NODE, LABEL, fit(f"Left out one {it.category.replace('_', ' ')}.")))
+            return node_update(NODE, room, events=events, items=items)
+
+    with room_context(room):
+        for i, it in by_size:
+            new_id = _smaller(room, i)
+            if new_id is None:
+                continue
+            new = get_catalog().get(new_id)
+            items = list(room.items)
+            items[i] = to_item(new.product_id, "Smaller, so the layout passes every rule")
+            events.append(step(NODE, LABEL, fit(f"Swapped the {it.category.replace('_', ' ')} for {new.name}, which is smaller.")))
+            return node_update(NODE, room, events=events, items=items)
+
+    events.append(step(NODE, LABEL, "Nothing smaller left in the catalog; keeping these pieces."))
+    return node_update(NODE, room, events=events)
+
+
 def stylist(state: GraphState, llm=None) -> dict:
-    """Reads: room, style_dna, intake (style_lead), owned items; fit_requests from the Solver.
-    Writes: items (selection, unplaced); questions (style_lead) and clears fit_requests."""
+    """Reads: room, style_dna, intake (style_lead), owned items, checks; fit_requests from the
+    Solver. Writes: items (selection, unplaced); questions (style_lead) and clears fit_requests."""
     if state.get("fit_requests"):
         return answer_fit_requests(state)
+    if _layout_failed(state):
+        return lighten_for_layout(state)
 
     room = state["room"]
     events = [step(NODE, LABEL, fit(f"Choosing pieces for your {room.room.type}."))]

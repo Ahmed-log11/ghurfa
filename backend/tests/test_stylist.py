@@ -566,3 +566,65 @@ def test_fit_request_with_nothing_that_fits(room, monkeypatch):
     assert ans.product_id is None and "no product" in ans.message
     with pytest.raises(ValueError):
         answer_fit_request(room, FitRequestIn(item_index=0, category="sofa", max_w_cm=100, max_d_cm=100))
+
+
+# ---------------------------------------------------------------------------
+# Back from the Solver: layout broke a rule, no fit requests
+# ---------------------------------------------------------------------------
+
+
+def broken(room: Room, *rules: str) -> Room:
+    from backend.schemas.room import Checks, RuleResult
+    checks = Checks(all_rules_pass=False, failed=list(rules),
+                    rules=[RuleResult(id=r, passed=False) for r in rules])
+    return room.model_copy(update={"checks": checks})
+
+
+def retry_state(room: Room, runs: int = 1) -> dict:
+    return {**initial_state(room), "solver_runs": runs}
+
+
+def test_first_pass_ignores_old_failed_checks(room):
+    """No Solver run yet in this design: failed checks from an earlier run don't count."""
+    out = stylist(initial_state(broken(room, "walkway_min_60")))
+    assert texts(out)[0].startswith("Choosing pieces")
+
+
+def test_retry_leaves_out_one_optional_piece(room):
+    out = stylist(retry_state(broken(room, "walkway_min_60")))
+    after = out["room"].items
+    assert len(after) == len(room.items) - 1
+    assert [it.category for it in after].count("nightstand") == 1
+    assert texts(out) == ["The layout broke walkway min 60: freeing up floor space.",
+                          "Left out one nightstand."]
+    assert all(e.node == NODE for e in out["events"])
+
+
+def test_retry_never_drops_required_owned_or_flat_pieces(room):
+    room = with_intake(room, keep_items=["p_0003"])  # the nightstands are the user's own
+    out = stylist(retry_state(broken(room, "walkway_min_60")))
+    left = [it.category for it in out["room"].items]
+    assert left.count("nightstand") == 2 and "bed" in left and "wardrobe" in left
+    assert "rug" in left and "prayer_mat" in left
+    assert "lighting" not in left  # the only optional, non-flat piece to buy
+
+
+def test_retry_swaps_the_biggest_piece_for_a_smaller_one(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "bed", 140, 200, 1500, "japandi", room_type="bedroom")])
+    keep = room.model_copy(update={"items": [it for it in room.items
+                                             if it.category in ("bed", "wardrobe", "rug")]})
+    out = stylist(retry_state(broken(keep, "bed_not_under_window")))
+    bed = next(it for it in out["room"].items if it.category == "bed")
+    p = get_catalog().get("p_3001")
+    assert bed.product_id == "p_3001"
+    assert (bed.w_cm, bed.d_cm, bed.price_sar) == (p.width_cm, p.depth_cm, p.price_sar)
+    assert bed.x_cm is None  # unplaced: the Solver places it again
+    assert texts(out)[1].startswith("Swapped the bed for ")
+
+
+def test_retry_with_nothing_smaller_keeps_the_set(room):
+    keep = room.model_copy(update={"items": [it for it in room.items
+                                             if it.category in ("bed", "wardrobe", "rug")]})
+    out = stylist(retry_state(broken(keep, "walkway_min_60")))
+    assert out["room"] == broken(keep, "walkway_min_60")
+    assert texts(out)[-1] == "Nothing smaller left in the catalog; keeping these pieces."
