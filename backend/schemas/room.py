@@ -37,6 +37,7 @@ OpeningKind = Literal["door", "window", "ac"]
 Category = Literal[
     "bed", "wardrobe", "nightstand", "sofa", "table",
     "rug", "lighting", "decor", "desk_chair", "prayer_mat",
+    "tv_unit", "desk",   # Person 4 (Solver): TV table (with its TV), desk
 ]
 StyleTag = Literal[
     "modern_najdi", "minimal", "classic_gulf", "japandi",
