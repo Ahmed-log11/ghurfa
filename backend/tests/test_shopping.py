@@ -75,9 +75,11 @@ def put_room(**intake) -> Room:
 
 @pytest.fixture(autouse=True)
 def fresh_db():
-    """Every test gets its own empty in-memory database."""
+    """Every test gets its own empty in-memory database; afterwards a fresh seeded one,
+    so other test files still find the demo room."""
     store.init_db("sqlite://", seed=False)
     yield
+    store.init_db("sqlite://")
 
 
 def row(pid, category, w, d, price, tags, **kw) -> dict:
