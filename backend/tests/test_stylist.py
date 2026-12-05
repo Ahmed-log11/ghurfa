@@ -252,6 +252,44 @@ def test_fallback_stays_within_budget(room, tmp_path):
     assert check.total_sar <= 5000 and "p_3001" in [x.product_id for x in p]
 
 
+T = "modern_najdi;warm_modern;classic_gulf"  # top taste for the sample room, above p_0001
+BEDS = [  # same taste, different prices
+    row("p_3001", "bed", 160, 200, 900, T, room_type="bedroom"),
+    row("p_3002", "bed", 160, 200, 3900, T, room_type="bedroom"),
+    row("p_3003", "bed", 160, 200, 7900, T, room_type="bedroom"),
+]
+
+
+def ids_of(picks_, category):
+    return [p.product_id for p in picks_ if get_catalog().get(p.product_id).category == category]
+
+
+def test_fallback_uses_the_budget_not_the_cheapest(room, tmp_path):
+    mock_plus(tmp_path, BEDS)
+    p, _ = fallback_picks(with_intake(room, budget_sar=15000))
+    assert ids_of(p, "bed") == ["p_3002"]          # closest to the bed's share of the budget
+    p, _ = fallback_picks(with_intake(room, budget_sar=3000))
+    assert ids_of(p, "bed") == ["p_3001"]          # small budget: the cheaper one
+
+
+def test_fallback_without_a_budget_picks_mid_range(room, tmp_path):
+    mock_plus(tmp_path, BEDS)
+    p, _ = fallback_picks(with_intake(room, budget_sar=None))
+    assert ids_of(p, "bed") == ["p_3002"]
+
+
+def test_fallback_storage_first_picks_the_widest_affordable_wardrobe(room, tmp_path):
+    mock_plus(tmp_path, [
+        row("p_3001", "wardrobe", 50, 55, 399, "modern_najdi", h=186),
+        row("p_3002", "wardrobe", 150, 60, 2300, "modern_najdi", h=200),
+        row("p_3003", "wardrobe", 160, 60, 9900, "modern_najdi", h=200),   # too dear
+    ])
+    p, _ = fallback_picks(with_intake(room, priorities=["storage"], budget_sar=15000))
+    assert ids_of(p, "wardrobe") == ["p_3002"]
+    p, _ = fallback_picks(with_intake(room, priorities=["calm"], budget_sar=15000))
+    assert ids_of(p, "wardrobe") != ["p_3003"]
+
+
 # ---------------------------------------------------------------------------
 # The node, without and with an LLM
 # ---------------------------------------------------------------------------
@@ -473,7 +511,9 @@ def test_answer_leads_the_picks_and_closes_the_question(room, tmp_path):
     answered = r.model_copy(update={"intake": r.intake.model_copy(update={"style_lead": "classic_gulf"})})
     out = stylist(initial_state(answered))
     rugs = [it.product_id for it in out["room"].items if it.category == "rug"]
-    assert before == {"p_3001"} and rugs == ["p_3002"]
+    assert before == {"p_3001"}                                   # minimal led before the answer
+    assert len(rugs) == 1 and rugs[0] != "p_3001"
+    assert "classic_gulf" in get_catalog().get(rugs[0]).style_tags  # the chosen lead wins now
     assert out["questions"] == [] and out["room"].style_dna == CLASH   # style_dna untouched
     assert any("Leading with Classic Gulf" in t for t in texts(out))
 

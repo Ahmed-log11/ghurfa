@@ -32,6 +32,15 @@ MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
+STORAGE_WORDS = {"storage", "closet", "clothes", "organised", "organized"}
+
+# Fallback picker: how much of the budget to aim for, and how to share it between categories.
+TARGET_SPEND = 0.75     # of the budget for items to buy (the LLM prompt says 60-90%)
+TASTE_TIER = 0.02       # candidates this close to the best taste score count as equally good
+SPEND_WEIGHT = {
+    "bed": 30, "wardrobe": 22, "sofa": 18, "desk": 8, "desk_chair": 5, "tv_unit": 8,
+    "table": 8, "rug": 8, "nightstand": 5, "lighting": 3, "decor": 2, "prayer_mat": 1,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -229,20 +238,52 @@ def _reason(p: Product, dna: StyleDNA | None, main: str | None) -> str:
     return text
 
 
+def _targets(room: Room, plan: RoomPlan) -> dict[str, float | None]:
+    """Price to aim for, per piece, in each category: a share of TARGET_SPEND of the budget."""
+    wanted = [n for n in plan.needs if n.target_qty]
+    if plan.budget_sar is None:
+        return {n.category: None for n in wanted}
+    weights = {n.category: SPEND_WEIGHT.get(n.category, 3) * n.target_qty for n in wanted}
+    total = sum(weights.values()) or 1
+    return {c: TARGET_SPEND * plan.budget_sar * w / total / next(
+        n.target_qty for n in wanted if n.category == c) for c, w in weights.items()}
+
+
+def _choose(cands: list, target: float | None, wide: bool) -> str:
+    """Among the best-taste tier, the piece priced closest to the target (mid-range when there
+    is no budget); for storage, the widest piece within the target first."""
+    top = cands[0].score
+    tier = [c for c in cands if c.score >= top - TASTE_TIER]
+    if target is None:
+        by_price = sorted(tier, key=lambda c: c.price_sar)
+        return by_price[len(by_price) // 2].product_id
+    if wide:
+        affordable = [c for c in tier if c.price_sar <= target * 1.3] or tier
+        return max(affordable, key=lambda c: (c.w_cm, -abs(c.price_sar - target))).product_id
+    return min(tier, key=lambda c: (abs(c.price_sar - target), c.product_id)).product_id
+
+
 def fallback_picks(room: Room, catalog: Catalog | None = None) -> tuple[list[Pick], list[str]]:
-    """Code-only selection: best taste per category, then style coherence, then budget."""
+    """Code-only selection: best taste per category, priced to use the budget well (wide
+    wardrobes when storage comes first), then style coherence, then budget."""
     catalog = catalog or get_catalog()
     plan = room_plan(room)
     notes: list[str] = []
     dna = room.style_dna
     chosen: list[Product] = []
     pools: dict[str, list[Product]] = {}
+    targets = _targets(room, plan)
+    storage = bool(_flags(room) & STORAGE_WORDS)
 
     for need in plan.needs:
         if need.target_qty == 0:
             continue
-        res = match(room, need.category, limit=20, catalog=catalog)
+        res = match(room, need.category, limit=50, catalog=catalog)
         pool = [catalog.get(c.product_id) for c in res.candidates]
+        if res.candidates and need.category != "sofa":
+            pick = _choose(res.candidates, targets.get(need.category),
+                           wide=storage and need.category == "wardrobe")
+            pool.sort(key=lambda p: p.product_id != pick)  # chosen one first, rest in rank order
         pools[need.category] = pool
         if not pool:
             if need.required or need.min_qty:
