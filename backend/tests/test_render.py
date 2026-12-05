@@ -3,6 +3,270 @@ test_render.py
 
 Owner: Person 2 (Vision)
 Purpose: Tests for render, run on data/rooms/sample_room.json and the mock products.
+No API calls: the image model and the checker are fakes; the fal.ai request is checked against a fake HTTP answer.
 
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
+Sample room: 420 cm wide (x, west -> east), 380 cm long (y, north -> south);
+one photo, ph_1, of the north wall; 7 placed items (bed, 2 nightstands, wardrobe, ...);
+one render already (r_1), so a new render is r_2.
 """
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+from PIL import Image, ImageChops
+
+from backend.app import store
+from backend.app.main import app
+from backend.app.routes import photos as photo_routes
+from backend.app.routes.auth import current_user
+from backend.graph.state import initial_state
+from backend.nodes.render import LABEL, MAX_RETRIES, NODE, render
+from backend.schemas.api import User
+from backend.schemas.room import Item, Room
+from backend.tools import render as rt
+
+SAMPLE = Path(__file__).resolve().parents[2] / "data" / "rooms" / "sample_room.json"
+SIZE = (1200, 900)
+
+
+@pytest.fixture
+def room() -> Room:
+    return Room.model_validate(json.loads(SAMPLE.read_text(encoding="utf-8")))
+
+
+@pytest.fixture(autouse=True)
+def folders(tmp_path, monkeypatch):
+    """A fake north-wall photo for room_01, and a temp folder for renders."""
+    monkeypatch.setenv("GHURFA_UPLOADS_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("GHURFA_RENDERS_DIR", str(tmp_path / "renders"))
+    monkeypatch.delenv("GEMINI_API_KEY", raising=False)
+    monkeypatch.delenv("FAL_KEY", raising=False)
+    (tmp_path / "uploads" / "room_01").mkdir(parents=True)
+    Image.new("RGB", SIZE, (200, 195, 185)).save(tmp_path / "uploads" / "room_01" / "ph_1.jpg")
+    return tmp_path
+
+
+def item(x, y, w=100, d=60, h=80, cat="table") -> Item:
+    return Item(product_id="p_0005", category=cat, x_cm=x, y_cm=y, rotation_deg=0,
+                w_cm=w, d_cm=d, h_cm=h, price_sar=899, reason="test")
+
+
+class FakeModels:
+    """Renderer + checker that pass on the given try (0 = never), counting calls."""
+
+    def __init__(self, pass_on: int = 1, renderer_fails: bool = False):
+        self.pass_on, self.renderer_fails, self.calls = pass_on, renderer_fails, 0
+
+    def renderer(self, photo, guide, refs, prompt):
+        self.calls += 1
+        if self.renderer_fails:
+            raise RuntimeError("API down")
+        return Image.new("RGB", photo.size, (10, 10, 10))
+
+    def checker(self, guide, image, boxes):
+        return self.calls == self.pass_on, []
+
+    @property
+    def models(self):
+        return self.renderer, self.checker
+
+
+# ---------------------------------------------------------------------------
+# Projection: layout -> boxes in the photo
+# ---------------------------------------------------------------------------
+
+
+def test_item_in_the_middle_is_in_the_middle_of_the_photo(room):
+    [b] = rt.project_items(room.room, [item(210, 100)], "north", SIZE)
+    centre = (b.box[0] + b.box[2]) / 2
+    assert abs(centre - SIZE[0] / 2) < 5
+
+
+def test_left_and_right_follow_the_wall_the_photo_faces(room):
+    west_item = [item(80, 150)]
+    [north] = rt.project_items(room.room, west_item, "north", SIZE)
+    [south] = rt.project_items(room.room, west_item, "south", SIZE)
+    assert (north.box[0] + north.box[2]) / 2 < SIZE[0] / 2    # facing north, west is on the left
+    assert (south.box[0] + south.box[2]) / 2 > SIZE[0] / 2    # facing south, west is on the right
+
+
+def test_far_items_are_smaller_and_listed_first(room):
+    near, far = item(210, 250), item(210, 60)
+    boxes = rt.project_items(room.room, [near, far], "north", SIZE)
+    assert [b.index for b in boxes] == [1, 0]
+    width = lambda b: b.box[2] - b.box[0]
+    assert width(boxes[0]) < width(boxes[1])
+
+
+def test_item_behind_the_camera_is_left_out(room):
+    assert rt.project_items(room.room, [item(210, 375, d=10)], "north", SIZE) == []
+
+
+def test_unplaced_items_are_skipped(room):
+    loose = Item(product_id="p_0005", category="table", w_cm=90, d_cm=90, h_cm=42, price_sar=899, reason="x")
+    assert rt.project_items(room.room, [loose], "north", SIZE) == []
+
+
+def test_boxes_stay_inside_the_photo(room):
+    for b in rt.project_items(room.room, room.items, "north", SIZE):
+        x1, y1, x2, y2 = b.box
+        assert 0 <= x1 < x2 <= SIZE[0] and 0 <= y1 < y2 <= SIZE[1]
+
+
+# ---------------------------------------------------------------------------
+# Prompt and check parsing
+# ---------------------------------------------------------------------------
+
+
+def test_prompt_lists_items_with_catalog_sizes(room):
+    boxes = rt.project_items(room.room, room.items, "north", SIZE)
+    prompt = rt.render_prompt(boxes, rt.product_names())
+    assert "1. " in prompt and "Light oak bed frame 160x200" in prompt
+    assert "168 x 212 x 105 cm" in prompt
+    assert "Do NOT change the furniture" in prompt
+
+
+@pytest.mark.parametrize("text, ok, missing", [
+    ('{"items": [{"n": 1, "present": true, "in_box": true}, {"n": 2, "present": true, "in_box": true}]}', True, []),
+    ('Sure! {"items": [{"n": 1, "present": true, "in_box": false}, {"n": 2, "present": true, "in_box": true}]}', False, [1]),
+    ('{"items": [{"n": 1, "present": true, "in_box": true}]}', False, [2]),
+    ("I cannot tell.", False, [1, 2]),
+])
+def test_check_answer_is_parsed_safely(text, ok, missing):
+    assert rt.parse_check(text, 2) == (ok, missing)
+
+
+# ---------------------------------------------------------------------------
+# The node
+# ---------------------------------------------------------------------------
+
+
+def test_passes_first_try_and_writes_only_renders(room, folders):
+    fake = FakeModels(pass_on=1)
+    out = render(initial_state(room), fake.models)
+    new = out["room"]
+    assert new.model_dump(exclude={"renders"}) == room.model_dump(exclude={"renders"})
+    assert len(new.renders) == len(room.renders) + 1
+    r = new.renders[-1]
+    assert r.verified and r.source_photo == "ph_1" and r.url == "/renders/room_01/r_2.png"
+    assert (folders / "renders" / "room_01" / "r_2.png").is_file()
+    assert fake.calls == 1
+    e = out["events"][0]
+    assert (e.node, e.label) == (NODE, LABEL) and len(e.text) <= 140
+
+
+def test_retries_until_the_check_passes(room):
+    fake = FakeModels(pass_on=3)
+    out = render(initial_state(room), fake.models)
+    assert fake.calls == 3 and out["room"].renders[-1].verified
+
+
+def test_stops_after_three_tries(room):
+    fake = FakeModels(pass_on=0)
+    out = render(initial_state(room), fake.models)
+    assert fake.calls == MAX_RETRIES
+    assert out["room"].renders[-1].verified is False
+    assert "3 tries" in out["events"][0].text
+
+
+def test_api_down_falls_back_to_the_composite(room):
+    fake = FakeModels(renderer_fails=True)
+    out = render(initial_state(room), fake.models)
+    assert fake.calls == MAX_RETRIES
+    assert out["room"].renders[-1].verified is False
+    assert "simple preview" in out["events"][0].text
+
+
+def test_without_a_checker_it_pays_for_one_try_only(room):
+    fake = FakeModels(pass_on=0)
+    out = render(initial_state(room), (fake.renderer, None))
+    assert fake.calls == 1
+    assert out["room"].renders[-1].verified is False and "not checked" in out["events"][0].text
+
+
+def test_renderer_gets_the_pasted_image_not_the_empty_photo(room):
+    seen = {}
+
+    def renderer(pasted, guide, refs, prompt):
+        seen["pasted"] = pasted
+        return pasted
+
+    render(initial_state(room), (renderer, None))
+    empty = Image.new("RGB", SIZE, (200, 195, 185))
+    assert seen["pasted"].size == SIZE
+    assert ImageChops.difference(seen["pasted"], empty).getbbox() is not None   # something was pasted
+
+
+def test_fal_request_and_answer(monkeypatch):
+    import base64
+    import io
+
+    import httpx
+
+    sent = {}
+    png = io.BytesIO()
+    Image.new("RGB", (8, 6), (1, 2, 3)).save(png, format="PNG")
+    answer = {"images": [{"url": "data:image/png;base64," + base64.b64encode(png.getvalue()).decode()}]}
+
+    def fake_post(url, json, timeout, headers):
+        sent.update(url=url, body=json, headers=headers)
+        return httpx.Response(200, json=answer, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    out = rt.fal_render(Image.new("RGB", (20, 10)), [Image.new("RGB", (5, 5)), None], "make it real", "k123")
+    assert out.size == (8, 6)
+    assert sent["url"] == "https://fal.run/fal-ai/nano-banana-2/edit"
+    assert sent["headers"]["Authorization"] == "Key k123"
+    assert sent["body"]["prompt"] == "make it real"
+    assert len(sent["body"]["image_urls"]) == 2 and sent["body"]["image_urls"][0].startswith("data:image/jpeg;base64,")
+
+
+def test_without_an_api_key_it_makes_the_composite(room):
+    out = render(initial_state(room))           # no GEMINI_API_KEY in the test env
+    assert len(out["room"].renders) == len(room.renders) + 1
+    assert "simple preview" in out["events"][0].text
+
+
+def test_nothing_placed_changes_nothing(room):
+    loose = [i.model_copy(update={"x_cm": None, "y_cm": None, "rotation_deg": None}) for i in room.items]
+    room = room.model_copy(update={"items": loose})
+    out = render(initial_state(room), FakeModels().models)
+    assert out["room"] is room and "nothing to render" in out["events"][0].text
+
+
+def test_missing_photo_file_is_handled(room, folders):
+    (folders / "uploads" / "room_01" / "ph_1.jpg").unlink()
+    out = render(initial_state(room), FakeModels().models)
+    assert out["room"] is room and "No room photo" in out["events"][0].text
+
+
+def test_new_renders_get_new_ids(room):
+    once = render(initial_state(room), FakeModels().models)["room"]
+    twice = render(initial_state(once), FakeModels().models)["room"]
+    assert [r.id for r in twice.renders] == ["r_1", "r_2", "r_3"]
+
+
+# ---------------------------------------------------------------------------
+# POST /rooms/{id}/render
+# ---------------------------------------------------------------------------
+
+
+def test_render_endpoint(room):
+    before = store.get_room("room_01")
+    app.dependency_overrides[current_user] = lambda: User(
+        id="u_test", name="Test", email="test@example.com", created_at=datetime.now(timezone.utc))
+    app.dependency_overrides[photo_routes.render_models_dep] = lambda: FakeModels().models
+    try:
+        r = TestClient(app).post("/api/rooms/room_01/render")
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert body["render"]["verified"] is True and body["message"]
+        assert len(store.get_room("room_01").renders) == len(before.renders) + 1
+    finally:
+        store.save_room(before)
+        app.dependency_overrides.clear()

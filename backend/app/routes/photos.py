@@ -2,8 +2,8 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/openings. (POST /rooms/{id}/render comes with the render node.)
-Writes (Room state): photos, openings
+Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
+Writes (Room state): photos, openings, renders
 
 POST /photos   screen 1: the user uploads one photo per wall (multipart: `images` + one
                `walls` value per image). Photos are saved, then the room_scout node finds the
@@ -11,6 +11,7 @@ POST /photos   screen 1: the user uploads one photo per wall (multipart: `images
                at most 3 times per wall (docs/API.md retry limit).
 PATCH /openings screen 2: the user's corrected list of openings. Every opening in it counts as
                confirmed, and room_scout never moves a confirmed opening again.
+POST /render   screen 6: runs the render node on the current design and returns the new render.
 
 Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped on save.
 """
@@ -29,9 +30,10 @@ from backend.app import store
 from backend.app.errors import ApiError
 from backend.app.routes.auth import current_user
 from backend.graph.state import initial_state
+from backend.nodes import render as render_node
 from backend.nodes import room_scout as scout
 from backend.schemas.api import ErrorResponse, User
-from backend.schemas.room import Opening, Photo, Room, Wall
+from backend.schemas.room import Opening, Photo, Render, Room, Wall
 
 router = APIRouter(prefix="/rooms/{room_id}", tags=["photos"])
 
@@ -53,9 +55,19 @@ class OpeningsUpdate(BaseModel):
     openings: list[Opening] = Field(max_length=30)
 
 
+class RenderResponse(BaseModel):
+    render: Render | None      # None when nothing could be rendered (see message)
+    message: str
+
+
 def detector_dep():
     """The YOLO detector, or None until weights exist. Tests override this with a fake."""
     return scout.default_detector()
+
+
+def render_models_dep():
+    """(renderer, checker): fal.ai if FAL_KEY is set, Gemini check if GEMINI_API_KEY is set. Tests override this."""
+    return render_node.default_models()
 
 
 def _room(room_id: str, user: User) -> Room:
@@ -138,3 +150,13 @@ def update_openings(room_id: str, body: OpeningsUpdate, user: User = Depends(cur
     except ValidationError as exc:   # e.g. an opening sticks out past the end of its wall
         raise ApiError(422, "invalid_request", exc.errors()[0]["msg"]) from None
     return saved.openings
+
+
+@router.post("/render", response_model=RenderResponse, responses=_ERRORS)
+async def make_render(room_id: str, models=Depends(render_models_dep), user: User = Depends(current_user)) -> RenderResponse:
+    room = _room(room_id, user)
+    # this runs the render node (image model calls are slow, so off the event loop)
+    out = await run_in_threadpool(render_node.render, initial_state(room), models)
+    saved = store.save_room(out["room"])
+    new = saved.renders[-1] if len(saved.renders) > len(room.renders) else None
+    return RenderResponse(render=new, message=out["events"][-1].text)
