@@ -125,4 +125,4 @@ def test_fit_requests_go_to_the_stylist(room):
     # everything fits: the list is cleared
     assert solver({**initial_state(_unplaced(room)), "fit_requests": [reqs[0]]})["fit_requests"] == []
     # a graph state without the key gets none back
-    assert "fit_requests" not in solver(initial_state(_unplaced(room)))
+    assert solver(initial_state(_unplaced(room))).get("fit_requests", []) == []

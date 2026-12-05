@@ -49,16 +49,44 @@ FIELD_OWNERS: dict[str, frozenset[str]] = {
 # `room` and `photos` are written by the setup routes (POST /rooms, photo upload), not by nodes.
 
 
+class QuestionOption(BaseModel):
+    value: str   # what is written to `answer_field` when the user picks it
+    label: str   # what the user sees
+
+
+class Question(BaseModel):
+    """A question a node needs the user to answer before it can do its best work.
+
+    The node keeps going with a sensible default; the /design route shows the question,
+    the user's answer is saved to `answer_field` (e.g. through POST /rooms/{id}/intake),
+    and the next run reads it.
+    """
+
+    node: str
+    id: str                       # stable id, e.g. "style_lead"
+    text: str
+    options: list[QuestionOption]
+    answer_field: str             # Room field the answer goes to, e.g. "intake.style_lead"
+
+
 class GraphState(TypedDict):
     """What flows between LangGraph nodes.
 
-    room:   the shared Room state. A node returns a new Room; it never edits in place.
-    events: live events for screen 5. Each node's events are appended (operator.add),
-            so the /design route can stream them as nodes finish.
+    room:         the shared Room state. A node returns a new Room; it never edits in place.
+    events:       live events for screen 5. Each node's events are appended (operator.add),
+                  so the /design route can stream them as nodes finish.
+    fit_requests: Solver -> Stylist. "Doesn't fit" requests, each a FitRequest.as_dict()
+                  from backend/tools/solver/placement.py. The Stylist answers them and clears
+                  the list (returns []).
+    questions:    open questions for the user (Question). The node that asks owns its
+                  entries: it returns the full list again on every run ([] when none).
+    Nodes read the last two with state.get(...), so states built without them still work.
     """
 
     room: Room
     events: Annotated[list[LiveEvent], operator.add]
+    fit_requests: list[dict[str, Any]]
+    questions: list[Question]
 
 
 class OwnershipError(PermissionError):
@@ -102,4 +130,4 @@ def node_update(node: str, room: Room, *, events: list[StepEvent], **changes: An
 
 
 def initial_state(room: Room) -> GraphState:
-    return {"room": room, "events": []}
+    return {"room": room, "events": [], "fit_requests": [], "questions": []}

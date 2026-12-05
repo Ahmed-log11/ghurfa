@@ -1,4 +1,4 @@
-# Person 3 — Products
+# Shaden — Products
 
 **Role:** turns the user's taste into real products that fit, look good together and stay on budget.
 
@@ -38,12 +38,16 @@
 | File | What goes in it |
 | --- | --- |
 | `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
+| `backend/tools/catalog.py` | Load and validate the catalog CSV (switch file with `GHURFA_CATALOG` or `use_catalog`) |
 | `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
-| `backend/nodes/stylist.py` | Stylist agent |
+| `backend/nodes/stylist.py` | Stylist node: picks, fit requests, style question, code fallback |
+| `backend/nodes/stylist_agent.py` | LLM loop with the guardrail; `ClaudeAgent` (Anthropic SDK, model from `GHURFA_LLM_MODEL`, key from `.env`) |
+| `backend/tools/selection.py` | Room plan, selection check (guardrail), fallback picker, fit-request answers, taste conflict |
+| `backend/prompts/stylist.md` | Stylist system prompt |
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
 | `backend/app/routes/shopping.py` | Shopping list and swap endpoints |
 | `ml/products/preference_model.ipynb` | Optional preference model |
-| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py` | Your tests |
+| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py`, `test_shopping.py` | Your tests |
 
 ## Files are a starting point, not a rule
 The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.

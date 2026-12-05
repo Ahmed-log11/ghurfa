@@ -192,6 +192,12 @@ def save_room(room: Room) -> Room:
     return room
 
 
+def delete_room(room_id: str) -> None:
+    """Remove a room. No error if it does not exist."""
+    with _db().begin() as conn:
+        conn.execute(delete(rooms).where(rooms.c.id == room_id))
+
+
 def new_room_id() -> str:
     return f"room_{uuid4().hex[:16]}"
 
