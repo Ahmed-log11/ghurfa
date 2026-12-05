@@ -49,6 +49,11 @@ def with_intake(room: Room, **changes) -> Room:
     return room.model_copy(update={"intake": room.intake.model_copy(update=changes)})
 
 
+def near(room: Room) -> Room:
+    """Budget 7,500 for the 7,244 SAR sample room: close enough for swaps to be suggested."""
+    return with_intake(room, budget_sar=7500)
+
+
 def row(pid, category, w, d, price, tags, **kw) -> dict:
     r = {"product_id": pid, "name": f"Test {category}", "category": category, "store": "ABYAT",
          "width_cm": w, "depth_cm": d, "height_cm": kw.pop("h", 50), "price_sar": price,
@@ -121,6 +126,7 @@ def test_writes_a_valid_budget_part(room):
 
 
 def test_same_style_smaller_and_cheaper_is_suggested(room, tmp_path):
+    room = near(room)
     mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi")])
     (s,) = budget_report(room).suggestions
     assert (s.product_id, s.alternative_id, s.item_indexes) == ("p_0003", "p_3001", [1, 2])
@@ -143,6 +149,7 @@ def test_no_suggestion_that_breaks_a_rule(room, tmp_path, extra):
 
 
 def test_bigger_alternative_needs_the_solver(room, tmp_path, monkeypatch):
+    room = near(room)
     # Wardrobe p_0002 is 120x58 minimal;scandinavian. This one is cheaper but bigger.
     mock_plus(tmp_path, [row("p_3001", "wardrobe", 130, 60, 999, "minimal", h=200)])
     assert budget_report(room, check_fit=False).suggestions == []
@@ -159,6 +166,7 @@ def test_bigger_alternative_needs_the_solver(room, tmp_path, monkeypatch):
 
 
 def test_best_taste_wins_then_biggest_saving_first(room, tmp_path):
+    room = near(room)
     mock_plus(tmp_path, [
         row("p_3001", "rug", 200, 290, 599, "classic_gulf"),
         row("p_3002", "rug", 200, 290, 899, "modern_najdi"),     # nicer for this user
@@ -174,6 +182,7 @@ def test_best_taste_wins_then_biggest_saving_first(room, tmp_path):
 
 
 def test_suggestions_fit_the_room_schema(room, tmp_path):
+    room = near(room)
     mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi")])
     budget = budget_report(room).to_budget()
     assert budget.suggestions[0]["alternative_price_sar"] == 199
@@ -197,3 +206,13 @@ def test_check_budget_tool(room):
 def test_check_budget_rejects_bad_input(room, args):
     with room_context(room), pytest.raises(ToolInputError):
         registry.call("check_budget", args)
+
+
+def test_swaps_only_when_close_to_or_over_the_budget(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi")])
+    roomy = budget_report(room)                      # 7,244 of 15,000
+    assert roomy.suggestions == [] and "well within budget" in roomy.notes[0]
+    assert len(budget_report(room, only_near_budget=False).suggestions) == 1
+    assert len(budget_report(with_intake(room, budget_sar=8000)).suggestions) == 1   # 90.6%
+    assert len(budget_report(with_intake(room, budget_sar=5000)).suggestions) == 1   # over
+    assert budget_report(with_intake(room, budget_sar=None)).suggestions == []

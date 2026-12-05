@@ -20,7 +20,10 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
 from backend.tools.catalog import Catalog, Product, get_catalog
-from backend.tools.matching import current_room, match, score_set, taste_score, to_item
+from backend.tools.matching import (
+    TONE_GAP, catalog_embeddings, current_room, match, rug_too_small, score_set, taste_score,
+    to_item, tone_check, tone_distance,
+)
 from backend.tools.registry import ToolInputError, tool
 from backend.tools.solver.stylist_api import product_fits, size_limits, try_product
 
@@ -30,6 +33,15 @@ MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
+STORAGE_WORDS = {"storage", "closet", "clothes", "organised", "organized"}
+
+# Fallback picker: how much of the budget to aim for, and how to share it between categories.
+TARGET_SPEND = 0.75     # of the budget for items to buy (the LLM prompt says 60-90%)
+TASTE_TIER = 0.02       # candidates this close to the best taste score count as equally good
+SPEND_WEIGHT = {
+    "bed": 30, "wardrobe": 22, "sofa": 18, "desk": 8, "desk_chair": 5, "tv_unit": 8,
+    "table": 8, "rug": 8, "nightstand": 5, "lighting": 3, "decor": 2, "prayer_mat": 1,
+}
 
 
 # ---------------------------------------------------------------------------
@@ -127,6 +139,7 @@ class SelectionCheck(BaseModel):
     main_style: str | None
     main_style_share: float
     outliers: list[str]
+    tone_outliers: list[str] = Field(default_factory=list)
 
 
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -165,6 +178,8 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: is for a {p.room_type}, not a {room.room.type}")
         if p.category in limits and not product_fits(limits, p.category, p.width_cm, p.depth_cm):
             problems.append(f"{p.product_id}: too big for this room")
+        if p.category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+            problems.append(f"{p.product_id}: rug too small for this room (a runner or mat)")
         if p.product_id in plan.owned:
             problems.append(f"{p.product_id}: the user already owns it")
         if not numbers_ok(pk.reason, p):
@@ -193,10 +208,13 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
     s = score_set([p.product_id for p in known], room.style_dna, catalog) if known else None
     if s and s.main_style_share < 0.5:
         warnings.append(f"only {s.main_style_share:.0%} of items carry the main style {s.main_style}")
+    if s and s.tone_outliers:  # a warning: the photo-based tone is a hint, not a hard rule
+        warnings.append(f"colour tone of {', '.join(s.tone_outliers)} clashes with {s.tone_anchor}")
     return SelectionCheck(
         ok=not problems, problems=problems, warnings=warnings, total_sar=total,
         limit_sar=plan.budget_sar, main_style=s.main_style if s else None,
         main_style_share=s.main_style_share if s else 0.0, outliers=s.outliers if s else [],
+        tone_outliers=s.tone_outliers if s else [],
     )
 
 
@@ -225,20 +243,52 @@ def _reason(p: Product, dna: StyleDNA | None, main: str | None) -> str:
     return text
 
 
+def _targets(room: Room, plan: RoomPlan) -> dict[str, float | None]:
+    """Price to aim for, per piece, in each category: a share of TARGET_SPEND of the budget."""
+    wanted = [n for n in plan.needs if n.target_qty]
+    if plan.budget_sar is None:
+        return {n.category: None for n in wanted}
+    weights = {n.category: SPEND_WEIGHT.get(n.category, 3) * n.target_qty for n in wanted}
+    total = sum(weights.values()) or 1
+    return {c: TARGET_SPEND * plan.budget_sar * w / total / next(
+        n.target_qty for n in wanted if n.category == c) for c, w in weights.items()}
+
+
+def _choose(cands: list, target: float | None, wide: bool) -> str:
+    """Among the best-taste tier, the piece priced closest to the target (mid-range when there
+    is no budget); for storage, the widest piece within the target first."""
+    top = cands[0].score
+    tier = [c for c in cands if c.score >= top - TASTE_TIER]
+    if target is None:
+        by_price = sorted(tier, key=lambda c: c.price_sar)
+        return by_price[len(by_price) // 2].product_id
+    if wide:
+        affordable = [c for c in tier if c.price_sar <= target * 1.3] or tier
+        return max(affordable, key=lambda c: (c.w_cm, -abs(c.price_sar - target))).product_id
+    return min(tier, key=lambda c: (abs(c.price_sar - target), c.product_id)).product_id
+
+
 def fallback_picks(room: Room, catalog: Catalog | None = None) -> tuple[list[Pick], list[str]]:
-    """Code-only selection: best taste per category, then style coherence, then budget."""
+    """Code-only selection: best taste per category, priced to use the budget well (wide
+    wardrobes when storage comes first), then style coherence, then budget."""
     catalog = catalog or get_catalog()
     plan = room_plan(room)
     notes: list[str] = []
     dna = room.style_dna
     chosen: list[Product] = []
     pools: dict[str, list[Product]] = {}
+    targets = _targets(room, plan)
+    storage = bool(_flags(room) & STORAGE_WORDS)
 
     for need in plan.needs:
         if need.target_qty == 0:
             continue
-        res = match(room, need.category, limit=20, catalog=catalog)
+        res = match(room, need.category, limit=50, catalog=catalog)
         pool = [catalog.get(c.product_id) for c in res.candidates]
+        if res.candidates and need.category != "sofa":
+            pick = _choose(res.candidates, targets.get(need.category),
+                           wide=storage and need.category == "wardrobe")
+            pool.sort(key=lambda p: p.product_id != pick)  # chosen one first, rest in rank order
         pools[need.category] = pool
         if not pool:
             if need.required or need.min_qty:
@@ -263,6 +313,22 @@ def fallback_picks(room: Room, catalog: Catalog | None = None) -> tuple[list[Pic
                 alt = next((q for q in pools.get(p.category, []) if main in q.style_tags), None)
                 if alt:
                     chosen = [alt if (x.product_id == p.product_id) else x for x in chosen]
+
+    # Tone: furniture that clashes with the anchor (usually the bed) -> the best-ranked
+    # same-category piece whose tone is close, at no more than 30% above the current price.
+    if chosen:
+        emb = catalog_embeddings()
+        anchor_id, clashing = tone_check(chosen)
+        if emb is not None and clashing:
+            base = emb.tone(anchor_id)
+            for pid in clashing:
+                cur = catalog.get(pid)
+                alt = next((q for q in pools.get(cur.category, []) if q.product_id != pid
+                            and emb.tone(q.product_id)
+                            and tone_distance(emb.tone(q.product_id), base) <= TONE_GAP
+                            and q.price_sar <= cur.price_sar * 1.3), None)
+                if alt:
+                    chosen = [alt if x.product_id == pid else x for x in chosen]
 
     # Budget: cheapest loss of taste per riyal saved, until within budget.
     limit = plan.budget_sar

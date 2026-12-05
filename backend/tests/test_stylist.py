@@ -209,6 +209,14 @@ def test_unverified_and_too_big(room, tmp_path):
     assert any("too big" in p for p in check_selection(room, picks(bad)).problems)
 
 
+def test_runner_instead_of_a_room_rug_is_rejected(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "rug", 80, 230, 199, "modern_najdi", h=1)])
+    rug = next(p["product_id"] for p in GOOD if get_catalog().get(p["product_id"]).category == "rug")
+    runner = [p for p in GOOD if p["product_id"] != rug] + [{"product_id": "p_3001", "reason": "Warm runner"}]
+    check = check_selection(room, picks(runner))
+    assert not check.ok and any("rug too small" in p for p in check.problems), check.problems
+
+
 def test_majlis_seats_must_cover_the_guests(room):
     r = majlis_room(room, guest_count=6)
     one = [{"product_id": "p_0004", "reason": "Linen comfort"}]
@@ -242,6 +250,44 @@ def test_fallback_stays_within_budget(room, tmp_path):
     check = check_selection(r, p)
     assert check.ok, (check.problems, notes)
     assert check.total_sar <= 5000 and "p_3001" in [x.product_id for x in p]
+
+
+T = "modern_najdi;warm_modern;classic_gulf"  # top taste for the sample room, above p_0001
+BEDS = [  # same taste, different prices
+    row("p_3001", "bed", 160, 200, 900, T, room_type="bedroom"),
+    row("p_3002", "bed", 160, 200, 3900, T, room_type="bedroom"),
+    row("p_3003", "bed", 160, 200, 7900, T, room_type="bedroom"),
+]
+
+
+def ids_of(picks_, category):
+    return [p.product_id for p in picks_ if get_catalog().get(p.product_id).category == category]
+
+
+def test_fallback_uses_the_budget_not_the_cheapest(room, tmp_path):
+    mock_plus(tmp_path, BEDS)
+    p, _ = fallback_picks(with_intake(room, budget_sar=15000))
+    assert ids_of(p, "bed") == ["p_3002"]          # closest to the bed's share of the budget
+    p, _ = fallback_picks(with_intake(room, budget_sar=3000))
+    assert ids_of(p, "bed") == ["p_3001"]          # small budget: the cheaper one
+
+
+def test_fallback_without_a_budget_picks_mid_range(room, tmp_path):
+    mock_plus(tmp_path, BEDS)
+    p, _ = fallback_picks(with_intake(room, budget_sar=None))
+    assert ids_of(p, "bed") == ["p_3002"]
+
+
+def test_fallback_storage_first_picks_the_widest_affordable_wardrobe(room, tmp_path):
+    mock_plus(tmp_path, [
+        row("p_3001", "wardrobe", 50, 55, 399, "modern_najdi", h=186),
+        row("p_3002", "wardrobe", 150, 60, 2300, "modern_najdi", h=200),
+        row("p_3003", "wardrobe", 160, 60, 9900, "modern_najdi", h=200),   # too dear
+    ])
+    p, _ = fallback_picks(with_intake(room, priorities=["storage"], budget_sar=15000))
+    assert ids_of(p, "wardrobe") == ["p_3002"]
+    p, _ = fallback_picks(with_intake(room, priorities=["calm"], budget_sar=15000))
+    assert ids_of(p, "wardrobe") != ["p_3003"]
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +511,9 @@ def test_answer_leads_the_picks_and_closes_the_question(room, tmp_path):
     answered = r.model_copy(update={"intake": r.intake.model_copy(update={"style_lead": "classic_gulf"})})
     out = stylist(initial_state(answered))
     rugs = [it.product_id for it in out["room"].items if it.category == "rug"]
-    assert before == {"p_3001"} and rugs == ["p_3002"]
+    assert before == {"p_3001"}                                   # minimal led before the answer
+    assert len(rugs) == 1 and rugs[0] != "p_3001"
+    assert "classic_gulf" in get_catalog().get(rugs[0]).style_tags  # the chosen lead wins now
     assert out["questions"] == [] and out["room"].style_dna == CLASH   # style_dna untouched
     assert any("Leading with Classic Gulf" in t for t in texts(out))
 
@@ -566,3 +614,107 @@ def test_fit_request_with_nothing_that_fits(room, monkeypatch):
     assert ans.product_id is None and "no product" in ans.message
     with pytest.raises(ValueError):
         answer_fit_request(room, FitRequestIn(item_index=0, category="sofa", max_w_cm=100, max_d_cm=100))
+
+
+# ---------------------------------------------------------------------------
+# Back from the Solver: layout broke a rule, no fit requests
+# ---------------------------------------------------------------------------
+
+
+def broken(room: Room, *rules: str) -> Room:
+    from backend.schemas.room import Checks, RuleResult
+    checks = Checks(all_rules_pass=False, failed=list(rules),
+                    rules=[RuleResult(id=r, passed=False) for r in rules])
+    return room.model_copy(update={"checks": checks})
+
+
+def retry_state(room: Room, runs: int = 1) -> dict:
+    return {**initial_state(room), "solver_runs": runs}
+
+
+def test_first_pass_ignores_old_failed_checks(room):
+    """No Solver run yet in this design: failed checks from an earlier run don't count."""
+    out = stylist(initial_state(broken(room, "walkway_min_60")))
+    assert texts(out)[0].startswith("Choosing pieces")
+
+
+def test_retry_leaves_out_one_optional_piece(room):
+    out = stylist(retry_state(broken(room, "walkway_min_60")))
+    after = out["room"].items
+    assert len(after) == len(room.items) - 1
+    assert [it.category for it in after].count("nightstand") == 1
+    assert texts(out) == ["The layout broke walkway min 60: freeing up floor space.",
+                          "Left out one nightstand."]
+    assert all(e.node == NODE for e in out["events"])
+
+
+def test_retry_never_drops_required_owned_or_flat_pieces(room):
+    room = with_intake(room, keep_items=["p_0003"])  # the nightstands are the user's own
+    out = stylist(retry_state(broken(room, "walkway_min_60")))
+    left = [it.category for it in out["room"].items]
+    assert left.count("nightstand") == 2 and "bed" in left and "wardrobe" in left
+    assert "rug" in left and "prayer_mat" in left
+    assert "lighting" not in left  # the only optional, non-flat piece to buy
+
+
+def test_retry_swaps_the_biggest_piece_for_a_smaller_one(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "bed", 140, 200, 1500, "japandi", room_type="bedroom")])
+    keep = room.model_copy(update={"items": [it for it in room.items
+                                             if it.category in ("bed", "wardrobe", "rug")]})
+    out = stylist(retry_state(broken(keep, "bed_not_under_window")))
+    bed = next(it for it in out["room"].items if it.category == "bed")
+    p = get_catalog().get("p_3001")
+    assert bed.product_id == "p_3001"
+    assert (bed.w_cm, bed.d_cm, bed.price_sar) == (p.width_cm, p.depth_cm, p.price_sar)
+    assert bed.x_cm is None  # unplaced: the Solver places it again
+    assert texts(out)[1].startswith("Swapped the bed for ")
+
+
+def test_retry_with_nothing_smaller_keeps_the_set(room):
+    keep = room.model_copy(update={"items": [it for it in room.items
+                                             if it.category in ("bed", "wardrobe", "rug")]})
+    out = stylist(retry_state(broken(keep, "walkway_min_60")))
+    assert out["room"] == broken(keep, "walkway_min_60")
+    assert texts(out)[-1] == "Nothing smaller left in the catalog; keeping these pieces."
+
+
+# ---------------------------------------------------------------------------
+# Colour tone (fake CLIP embeddings)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tones():
+    from backend.tools import matching
+    from ml.products.embed_catalog import CatalogEmbeddings
+
+    def use(by_id):
+        ids = sorted(by_id)
+        matching.use_embeddings(CatalogEmbeddings(
+            model_id="fake", dims=2, ids=ids, image=[[1.0, 0.0]] * len(ids), text=[[1.0, 0.0]] * len(ids),
+            n_images=[1] * len(ids), fingerprints=["x"] * len(ids), tones=[by_id[i] for i in ids]))
+    yield use
+    matching.use_embeddings()
+
+
+def test_tone_clash_is_a_warning_not_a_rejection(room, tones):
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05)})
+    check = check_selection(room, picks(GOOD))
+    assert check.ok and check.tone_outliers == ["p_0003"]
+    assert any("colour tone of p_0003 clashes with p_0001" in w for w in check.warnings)
+
+
+def test_fallback_swaps_a_nightstand_that_clashes_with_the_bed(room, tmp_path, tones):
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 45, 40, 349, "japandi")])   # light twin of p_0003
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05), "p_3001": (0.7, 0.1)})
+    p, _ = fallback_picks(room)
+    assert ids_of(p, "nightstand") == ["p_3001", "p_3001"]
+    assert check_selection(room, p).tone_outliers == []
+
+
+def test_fallback_keeps_a_clashing_piece_when_the_match_costs_too_much(room, tmp_path, tones):
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 45, 40, 1200, "japandi")])  # far above 349 x 1.3
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05), "p_3001": (0.7, 0.1)})
+    no_wood = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": []})})
+    p, _ = fallback_picks(no_wood)   # no liked wood tone, so only the price guard decides
+    assert "p_3001" not in ids_of(p, "nightstand")
