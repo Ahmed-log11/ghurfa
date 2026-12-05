@@ -52,7 +52,7 @@ MAX_ITEMS_IN_PROMPT = 10    # image models accept a limited number of reference 
 
 FAL_MODEL = os.environ.get("GHURFA_FAL_MODEL", "fal-ai/nano-banana-2/edit")
 FAL_URL = "https://fal.run/{model}"
-CHECK_MODEL = os.environ.get("GHURFA_CHECK_MODEL", "gemini-2.5-flash")
+CHECK_MODEL = os.environ.get("GHURFA_CHECK_MODEL", "gemini-3.8-flash")
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
 
 # One colour per box number in the guide image.

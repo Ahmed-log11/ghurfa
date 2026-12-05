@@ -5,7 +5,11 @@ Owner: Person 2 (Vision)
 Purpose: Product photos -> background removal -> TRELLIS.2 -> GLB scaled to catalog W x D x H -> CLIP quality score.
 """
 
+import base64
+import csv
+import io
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -13,7 +17,6 @@ import httpx
 import numpy as np
 import trimesh
 from PIL import Image
-import csv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = REPO_ROOT / "data" / "catalog"
@@ -121,7 +124,93 @@ def fallback_box(image_path: Path, out_path: Path, w_cm: float, d_cm: float, h_c
     mesh.export(out_path)
     return out_path
 
-# --- Part 5: one function that always gives a 3D file for a product ---
+
+# --- Part 5: Gemini picks the best photos (free tier): one for TRELLIS, one for the box ---
+
+GEMINI_MODEL = os.environ.get("GHURFA_PICK_MODEL", "gemini-3.1-flash-lite")   # fast, free tier; picking a photo is an easy task
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+PICK_PROMPT = (
+    "These are {n} photos of the same furniture product, numbered 1 to {n} in order. Pick two of them:\n"
+    "A) the best input for turning one photo into a 3D model: the whole product, all doors and drawers "
+    "closed, seen from a three-quarter angle (front and one side visible), plain white background.\n"
+    "B) the best straight front view: the whole product seen from directly in front, doors and drawers closed.\n"
+    "Answer only the two numbers as A,B, for example 3,2"
+)
+
+
+def candidate_photos(pid: str) -> list[Path]:
+    """All photos we have of a product: p_2008.jpg, p_2008_b.jpg, _c, _d."""
+    folder = CATALOG_DIR / "images"
+    return [p for p in [folder / f"{pid}.jpg"] + [folder / f"{pid}_{c}.jpg" for c in "bcd"] if p.exists()]
+
+
+def ask_gemini(photos: list[Path]) -> tuple[int, int] | None:
+    """(index for 3D, index for the box), 0-based. None if Gemini could not answer."""
+    key = os.environ.get("GEMINI_API_KEY")
+    if len(photos) < 2:
+        return 0, 0                      # only one photo: nothing to choose
+    if not key:
+        return None
+    parts = [{"text": PICK_PROMPT.format(n=len(photos))}]
+    for p in photos:
+        img = Image.open(p).convert("RGB")
+        img.thumbnail((512, 512))                       # small is enough to judge, and cheaper
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
+    try:
+        r = httpx.post(GEMINI_URL, json={"contents": [{"parts": parts}]},
+                       headers={"x-goog-api-key": key}, timeout=180)
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        a, b = (int(n) for n in re.findall(r"\d+", text)[:2])
+        if 1 <= a <= len(photos) and 1 <= b <= len(photos):
+            return a - 1, b - 1
+        raise ValueError(f"numbers out of range: {text!r}")
+    except Exception as exc:
+        print(f"Gemini could not pick ({exc}), using the main photo")
+        return None
+
+
+def chosen_photos(pid: str) -> dict[str, Path] | None:
+    """{"3d": photo for TRELLIS, "box": photo for the box}. Saved in 3d_inputs.csv: we ask Gemini
+    once per product, and you can fix any choice by hand in that file."""
+    choices_file = CATALOG_DIR / "3d_inputs.csv"
+    folder = CATALOG_DIR / "images"
+    if choices_file.exists():
+        with open(choices_file, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row["product_id"] == pid:
+                    return {"3d": folder / row["image_3d"], "box": folder / row["image_box"]}
+
+    photos = candidate_photos(pid)
+    if not photos:
+        return None
+    picked = ask_gemini(photos)
+    if picked is None:                   # not saved, so we ask again next time
+        return {"3d": photos[0], "box": photos[0]}
+    i3d, ibox = picked
+
+    # this saves the choice so we never ask again for this product
+    new_file = not choices_file.exists()
+    with open(choices_file, "a", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        if new_file:
+            writer.writerow(["product_id", "image_3d", "image_box"])
+        writer.writerow([pid, photos[i3d].name, photos[ibox].name])
+    return {"3d": photos[i3d], "box": photos[ibox]}
+
+
+def as_data_uri(path: Path) -> str:
+    """A local photo as a data URI, so TRELLIS can read it without a public link."""
+    img = Image.open(path).convert("RGB")
+    img.thumbnail((1024, 1024))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+# --- Part 6: one function that always gives a 3D file for a product ---
 
 def product_photo(row: dict) -> Path:
     """The product's main photo on disk; downloaded from the store if we don't have it yet."""
@@ -151,7 +240,12 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
     # 2. this asks TRELLIS for a real model
     if use_trellis:
         try:
-            raw = generate_glb(row["image_url"], MODELS_DIR / f"{pid}_raw.glb")
+            photos = chosen_photos(pid)          # best photos, picked by Gemini (or by you)
+            raw_path = MODELS_DIR / f"{pid}_raw.glb"
+            try:
+                raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
+            except httpx.HTTPStatusError:       # fal refused the local photo: use the store's link
+                raw = generate_glb(row["image_url"], raw_path)
             stretch = scale_to_catalog(raw, final, w, d, h)
             if stretch <= MAX_STRETCH:
                 box_marker.unlink(missing_ok=True)
@@ -160,8 +254,9 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
         except Exception as exc:              # no key, no credit, fal down, bad image...
             print(f"{pid}: TRELLIS failed ({exc}), using a box instead")
 
-    # 3. this makes the fallback box
-    fallback_box(product_photo(row), final, w, d, h)
+    # 3. this makes the fallback box, from the straight front photo
+    photos = chosen_photos(pid)
+    fallback_box(photos["box"] if photos else product_photo(row), final, w, d, h)
     box_marker.touch()
     return final, "box"
 
