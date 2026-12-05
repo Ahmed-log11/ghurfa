@@ -13,9 +13,11 @@ import httpx
 import numpy as np
 import trimesh
 from PIL import Image
+import csv
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-MODELS_DIR = REPO_ROOT / "data" / "catalog" / "models"      # .glb files go here
+CATALOG_DIR = REPO_ROOT / "data" / "catalog"
+MODELS_DIR = CATALOG_DIR / "models"      # .glb files go here
 
 TRELLIS_URL = "https://fal.run/fal-ai/trellis-2"
 MAX_STRETCH = 0.15     # more than 15% difference between axes = the 3D shape is off
@@ -119,19 +121,67 @@ def fallback_box(image_path: Path, out_path: Path, w_cm: float, d_cm: float, h_c
     mesh.export(out_path)
     return out_path
 
+# --- Part 5: one function that always gives a 3D file for a product ---
+
+def product_photo(row: dict) -> Path:
+    """The product's main photo on disk; downloaded from the store if we don't have it yet."""
+    local = CATALOG_DIR / "images" / row["image_file"]
+    if not local.exists():
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(httpx.get(row["image_url"], timeout=60).content)
+    return local
+
+
+def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
+    """3D file for one catalog row -> (path, kind). kind is "trellis" (real 3D model) or "box" (stand-in).
+
+    1. Already made before -> reuse it, free. (Delete the .glb to make it again.)
+    2. Else TRELLIS.2 (about $0.25) -> scale to the catalog size.
+    3. TRELLIS failed, or the shape came out wrong (stretch > 15%) -> fallback box.
+    """
+    pid = row["product_id"]
+    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
+    final = MODELS_DIR / f"{pid}.glb"
+    box_marker = MODELS_DIR / f"{pid}.box"        # empty file: "this .glb is only a box"
+
+    # 1. this reuses a model made before, so we never pay twice for the same product
+    if final.exists():
+        return final, "box" if box_marker.exists() else "trellis"
+
+    # 2. this asks TRELLIS for a real model
+    if use_trellis:
+        try:
+            raw = generate_glb(row["image_url"], MODELS_DIR / f"{pid}_raw.glb")
+            stretch = scale_to_catalog(raw, final, w, d, h)
+            if stretch <= MAX_STRETCH:
+                box_marker.unlink(missing_ok=True)
+                return final, "trellis"
+            print(f"{pid}: stretch {stretch:.0%}, using a box instead")
+        except Exception as exc:              # no key, no credit, fal down, bad image...
+            print(f"{pid}: TRELLIS failed ({exc}), using a box instead")
+
+    # 3. this makes the fallback box
+    fallback_box(product_photo(row), final, w, d, h)
+    box_marker.touch()
+    return final, "box"
+
+
+def load_catalog() -> dict[str, dict]:
+    """product_id -> catalog row, from every product CSV in data/catalog (products.csv, mock, ...)."""
+    rows = {}
+    for path in CATALOG_DIR.glob("*.csv"):
+        with open(path, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row.get("product_id") and row.get("width_cm"):
+                    rows[row["product_id"]] = row
+    return rows
+
 
 if __name__ == "__main__":
-    # scale a TRELLIS model:  python ml\vision\product_to_3d.py scale p_2006 216 227 149
-    # make a fallback box:    python ml\vision\product_to_3d.py box p_2008 64 43 66 <photo path>
-    action, product_id = sys.argv[1], sys.argv[2]
-    w, d, h = (float(v) for v in sys.argv[3:6])
-    final = MODELS_DIR / f"{product_id}.glb"
-
-    if action == "scale":
-        stretch = scale_to_catalog(MODELS_DIR / f"{product_id}_raw.glb", final, w, d, h)
-        print(f"stretch {stretch:.0%}", "OK" if stretch <= MAX_STRETCH else "-> shape looks off, check it")
-    else:
-        fallback_box(Path(sys.argv[6]), final, w, d, h)
-
-    size = trimesh.load(final, force="scene").extents * 100
-    print(f"saved {final.name}: {size[0]:.0f} x {size[2]:.0f} x {size[1]:.0f} cm (W x D x H)")
+    # one product:      python ml\vision\product_to_3d.py p_2006
+    # box only (free):  python ml\vision\product_to_3d.py p_2008 --box
+    catalog = load_catalog()
+    pid = sys.argv[1]
+    path, kind = model_for(catalog[pid], use_trellis="--box" not in sys.argv)
+    size = trimesh.load(path, force="scene").extents * 100
+    print(f"{pid}: {kind}, {size[0]:.0f} x {size[2]:.0f} x {size[1]:.0f} cm (W x D x H) -> {path.name}")
