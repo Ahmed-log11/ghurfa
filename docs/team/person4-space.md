@@ -21,7 +21,7 @@
 - [ ] Intake questions from the fixed question set (tap-to-answer + free text), parsed into `intake`
 - [ ] Runs the design flow through the graph Ahmed builds
 - [ ] Resolves conflicts between the Solver and the Stylist
-- [ ] Handles edits: "move the bed", "cheaper", "cozier" → proposes changes, waits for confirmation
+- [ ] Handles edits: "move the bed", "cheaper", "cozier" → proposes changes, waits for confirmation. Use `ProposedChange` and `ChangeGate` from `backend/graph/guardrails.py` (agree any change to that shape with Ahmed)
 
 ### 3. Catalog quality
 - [x] Owns `data/catalog/products.csv`: every product has W × D × H, price, link, category, store
@@ -34,6 +34,8 @@
 2. Add your node id and the Room fields it writes to `FIELD_OWNERS` in `backend/graph/state.py` (shared file: through a PR).
 3. Declare tools with `@tool(...)` from `backend/tools/registry.py`. LLM prompts go in `backend/prompts/<node>.md`.
 4. Test against `data/rooms/sample_room.json` and `data/catalog/mock_products.csv` (copy `backend/tests/test_template.py`).
+5. Every route that takes a `room_id` must check the owner: add `user: User = Depends(current_user)` (from `backend/app/routes/auth.py`) and load the room with `store.get_room_for_user(room_id, user.id)`, never `store.get_room`. See `backend/app/routes/taste.py`.
+6. Your node's module and function name must match `NODE_PATHS` in `backend/graph/graph.py`. If you name it differently, update that table in your PR.
 
 ## Your files
 | File | What goes in it |
@@ -57,7 +59,7 @@ Ask first (in the team chat or a pull request) before changing anything **shared
 If you change your files, update the "Your files" table above so the docs stay true.
 
 ## Screens you wire
-- 4 Questions
+- 3 Questions
 - 6 Your room (3D view, plan with measurements, edit chat)
 
 ## Reads / writes in Room state

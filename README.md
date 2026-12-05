@@ -13,13 +13,16 @@ Tuwaiq Academy capstone. A user measures their room, uploads photos and shares t
 Room setup + photos ──► Opening detection (Vision)
         │
         ▼
+Intake questions (Coordinator)
+        │
+        ▼
 Taste: palette + inspiration ──► Style DNA (Ahmed)
         │
         ▼
-Intake questions (Coordinator) ──► Product matching (Stylist) ──► Layout (Solver)
-        │                                                               │
-        ▼                                                               ▼
-Shopping list + budget (Products) ◄── Render of the user's room (Vision) ◄─┘
+Product matching (Stylist) ──► Layout (Solver) ──► Render of the user's room (Vision)
+                                                          │
+                                                          ▼
+                                       Shopping list + budget (Products)
 ```
 All steps are nodes in one LangGraph graph and share one **Room state** (see `docs/API.md`).
 

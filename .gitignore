@@ -5,3 +5,4 @@ node_modules/
 .next/
 data/catalog/models/*.glb
 .venv/
+.snap_tmp*

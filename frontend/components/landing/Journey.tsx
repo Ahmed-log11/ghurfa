@@ -11,26 +11,31 @@ const PATH = 'M500 870 C500 1000 210 1010 220 1160 C230 1330 790 1300 795 1500 C
 const BOX_W = 1000;
 const BOX_H = 2200;
 
-type Spot = { x: number; y: number; w: string; depth: number; delay: number };
+/**
+ * Where each piece stands in the hero.
+ * x: centre, in % of the width. base: where it touches the floor, in % of the screen height.
+ * Sizes follow the real pieces (sofa ≈ 240 cm, armchair ≈ 75 cm, lamp ≈ 160 cm tall),
+ * so the four read as one room: a reading corner on one side, the sofa on the other.
+ */
+type Spot = { x: number; base: number; w: string };
 
-// Where each piece sits in the hero (x in % of width, y in % of the first screen), its size and depth.
-const SCATTER: Record<string, Spot> = {
-  'side-table': { x: 13, y: 26, w: 'clamp(110px, 12vw, 200px)', depth: 0.6, delay: 0 },
-  'floor-lamp': { x: 87, y: 34, w: 'clamp(80px, min(10vw, 13vh), 150px)', depth: 1, delay: 0.8 },
-  armchair: { x: 16, y: 74, w: 'clamp(160px, 18vw, 300px)', depth: 1.3, delay: 1.6 },
-  sofa: { x: 80, y: 80, w: 'clamp(220px, 30vw, 520px)', depth: 0.9, delay: 0.4 },
+const SPOTS: Record<string, Spot> = {
+  'floor-lamp': { x: 6.5, base: 90, w: 'clamp(70px, 7.4vw, 128px)' },
+  armchair: { x: 15.5, base: 92, w: 'clamp(150px, 15vw, 260px)' },
+  'side-table': { x: 26, base: 90.5, w: 'clamp(70px, 6.6vw, 118px)' },
+  sofa: { x: 80.5, base: 91.5, w: 'clamp(300px, 30vw, 560px)' },
 };
 
-// On phones the text takes the middle of the screen, so the pieces sit small in the corners.
-const SCATTER_PHONE: Record<string, Spot> = {
-  'side-table': { x: 16, y: 15, w: '74px', depth: 0.6, delay: 0 },
-  'floor-lamp': { x: 85, y: 17, w: '58px', depth: 1, delay: 0.8 },
-  armchair: { x: 20, y: 86, w: '112px', depth: 1.3, delay: 1.6 },
-  sofa: { x: 72, y: 89, w: '168px', depth: 0.9, delay: 0.4 },
+// Phones: the headline takes the middle, so the pieces stand low along the bottom edge.
+const SPOTS_PHONE: Record<string, Spot> = {
+  'floor-lamp': { x: 9, base: 96, w: '34px' },
+  armchair: { x: 24, base: 97, w: '84px' },
+  'side-table': { x: 39, base: 96, w: '44px' },
+  sofa: { x: 76, base: 97, w: '46vw' },
 };
 const PHONE_MAX = 640;
-/** Height of the fixed navbar (bar + measure line), see components/nav/nav.module.css */
-const NAV_H = 84;
+/** Points along the wave, sampled once (the path never changes, only how it stretches). */
+const SAMPLES = 400;
 
 /**
  * Hero + wave. Furniture floats around the headline; as you scroll, a line draws itself
@@ -47,66 +52,114 @@ export default function Journey({ t, lang, onCta }: { t: Copy; lang: Lang; onCta
     const line = path.current;
     if (!el || !line) return;
     const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const total = line.getTotalLength();
-    const mouse = { x: 0, y: 0, tx: 0, ty: 0 };
+    const pos = { p: 0, target: 0 };
     let raf = 0;
+    let last = 0;
 
-    const onMove = (e: PointerEvent) => {
-      mouse.tx = (e.clientX / window.innerWidth - 0.5) * 2;
-      mouse.ty = (e.clientY / window.innerHeight - 0.5) * 2;
+    // Wave points in the 1000 × 2200 box, read once. Per frame we only look them up.
+    const total = line.getTotalLength();
+    const lut = Array.from({ length: SAMPLES + 1 }, (_, i) => {
+      const pt = line.getPointAtLength((i / SAMPLES) * total);
+      return [pt.x, pt.y] as const;
+    });
+    const pointAt = (u: number) => {
+      const f = u * SAMPLES;
+      const i = Math.min(Math.floor(f), SAMPLES - 1);
+      const t = f - i;
+      return [lerp(lut[i][0], lut[i + 1][0], t), lerp(lut[i][1], lut[i + 1][1], t)];
     };
-    window.addEventListener('pointermove', onMove, { passive: true });
 
-    const frame = () => {
+    // Sizes are measured here only (load + resize), never inside the animation frame:
+    // writing a width and reading a height in the same frame forces the browser to redo the layout.
+    let geo = { top: 0, W: 0, H: 0, vh: 0, phone: false, home: [] as { x: number; y: number }[] };
+    const measure = () => {
       const r = el.getBoundingClientRect();
       const vh = window.innerHeight;
       const W = r.width;
-      const H = r.height;
+      const phone = window.innerWidth <= PHONE_MAX;
+      const spots = phone ? SPOTS_PHONE : SPOTS;
+      const home = HERO_PIECES.map((piece, i) => {
+        const node = pieces.current[i];
+        const sp = spots[piece.id];
+        if (!node) return { x: 0, y: 0 };
+        node.style.width = sp.w;
+        const half = node.offsetWidth / 2;
+        // Never let a piece hang off the edge, whatever the screen width or browser zoom
+        const edge = Math.max(16, W * 0.025);
+        const x = clamp((sp.x / 100) * W, half + edge, W - half - edge);
+        // Stand on the floor line: the bottom of the piece sits at `base`
+        const y = (sp.base / 100) * vh - node.offsetHeight / 2;
+        return { x, y };
+      });
+      geo = { top: r.top + window.scrollY, W, H: r.height, vh, phone, home };
+    };
+
+    const readScroll = () => {
       // 0 at the top of the page, 1 when the end of the wave reaches mid-screen
-      const p = clamp((-r.top + vh * 0.55) / H, 0, 1);
+      pos.target = clamp((window.scrollY - geo.top + geo.vh * 0.55) / geo.H, 0, 1);
+    };
+
+    const render = () => {
+      const { W, H, phone, home } = geo;
+      const p = pos.p;
       const draw = seg(p, 0.37, 0.98);
 
       line.style.strokeDashoffset = String(1 - draw);
-      mouse.x = lerp(mouse.x, mouse.tx, 0.06);
-      mouse.y = lerp(mouse.y, mouse.ty, 0.06);
 
       if (label.current) {
         const o = Math.min(seg(p, 0.33, 0.4), 1 - seg(p, 0.5, 0.56));
         label.current.style.opacity = String(o);
       }
 
-      const phone = window.innerWidth <= PHONE_MAX;
       HERO_PIECES.forEach((piece, i) => {
         const node = pieces.current[i];
-        if (!node) return;
-        const sc = (phone ? SCATTER_PHONE : SCATTER)[piece.id];
-        node.style.width = sc.w;
-        // Home position in the hero, with a little mouse parallax
-        const hx = (sc.x / 100) * W + (reduced ? 0 : mouse.x * 14 * sc.depth);
-        // Never start under the fixed navbar: keep the piece's top edge below it
-        const minY = NAV_H + 16 + node.offsetHeight / 2;
-        const hy = Math.max((sc.y / 100) * vh, minY) + (reduced ? 0 : mouse.y * 10 * sc.depth);
+        if (!node || !home[i]) return;
+        // Home position in the hero: still, fixed to the page (no movement on hover)
+        const hx = home[i].x;
+        const hy = home[i].y;
         // Position on the wave, trailing just behind the tip of the line
         const u = clamp(draw - 0.03 - i * 0.085, 0, 1);
-        const pt = line.getPointAtLength(u * total);
-        const wx = (pt.x / BOX_W) * W;
-        const wy = (pt.y / BOX_H) * H;
+        const [px, py] = pointAt(u);
+        const wx = (px / BOX_W) * W;
+        const wy = (py / BOX_H) * H;
         const k = ease(seg(p, 0.4 + i * 0.02, 0.56 + i * 0.02));
         const x = lerp(hx, wx, k);
         const y = lerp(hy, wy, k);
         const scale = lerp(1, phone ? 0.7 : 0.42, ease(seg(p, 0.3, 0.95)));
         const fade = 1 - seg(p, 0.9, 1);
-        node.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%) scale(${scale})`;
-        node.style.opacity = String(fade);
+        node.style.transform = `translate3d(${x.toFixed(1)}px, ${y.toFixed(1)}px, 0) translate(-50%, -50%) scale(${scale.toFixed(3)})`;
+        node.style.opacity = fade.toFixed(3);
       });
-
-      raf = requestAnimationFrame(frame);
     };
-    raf = requestAnimationFrame(frame);
 
+    // The loop runs only while something moves, then sleeps until the next scroll.
+    const frame = (now: number) => {
+      const dt = Math.min((now - (last || now)) / 1000, 0.05);
+      last = now;
+      // Ease toward the scroll position, so mouse-wheel jumps become a glide
+      pos.p += (pos.target - pos.p) * (reduced ? 1 : 1 - Math.exp(-9 * dt));
+      render();
+      const moving = Math.abs(pos.target - pos.p) > 0.0003;
+      if (moving) raf = requestAnimationFrame(frame);
+      else { raf = 0; last = 0; }
+    };
+    const wake = () => { if (!raf) raf = requestAnimationFrame(frame); };
+
+    const onScroll = () => { readScroll(); wake(); };
+    const onResize = () => { measure(); readScroll(); pos.p = pos.target; render(); };
+
+    // A piece only has its height once its image has loaded
+    const imgs = Array.from(el.querySelectorAll('img'));
+    imgs.forEach((img) => { if (!img.complete) img.addEventListener('load', onResize, { once: true }); });
+
+    onResize();
+    window.addEventListener('scroll', onScroll, { passive: true });
+    window.addEventListener('resize', onResize);
     return () => {
       cancelAnimationFrame(raf);
-      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('scroll', onScroll);
+      window.removeEventListener('resize', onResize);
+      imgs.forEach((img) => img.removeEventListener('load', onResize));
     };
   }, []);
 
@@ -136,7 +189,7 @@ export default function Journey({ t, lang, onCta }: { t: Copy; lang: Lang; onCta
           key={piece.id}
           ref={(n) => { pieces.current[i] = n; }}
           className={s.piece}
-          style={{ width: SCATTER[piece.id].w }}
+          style={{ width: SPOTS[piece.id].w }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img

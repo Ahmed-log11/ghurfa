@@ -66,7 +66,7 @@ Ask first (in the team chat or a pull request) before changing anything **shared
 If you change your files, update the "Your files" table above so the docs stay true.
 
 ## Screens you wire
-- 3 Taste
+- 4 Taste
 - 5 The team at work
 
 ## Reads / writes in Room state
