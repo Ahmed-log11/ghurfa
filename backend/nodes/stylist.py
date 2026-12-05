@@ -17,6 +17,11 @@ How it works (team decision: a real tool-calling agent, with guardrails and a co
 4. Sizes and prices of the written items are copied from the catalog (to_item), never from the LLM.
 5. The LLM: pass `llm=ClaudeAgent()` (Anthropic SDK, Claude Sonnet 5.5 by default, key from .env)
    or any LangChain chat model. The loop itself is in backend/nodes/stylist_agent.py.
+6. In the graph (which calls stylist(state) with no llm), Claude runs only when
+   GHURFA_STYLIST_LLM=claude (in .env or the environment) and ANTHROPIC_API_KEY is set.
+   Off by default, and never on while pytest runs (anyone's tests), so the API is not called
+   by accident. If Claude can't start (no key, no SDK), the code-only picker is used and a
+   warning is logged.
 
 Graph state it uses besides the Room:
 - fit_requests (from the Solver): when present, the Stylist only swaps those items for real
@@ -34,14 +39,17 @@ Graph state it uses besides the Room:
 from __future__ import annotations
 
 import logging
+import os
 from collections import Counter
+from functools import lru_cache
 
 from pydantic import ValidationError
 
 from backend.graph.events import STEP_TEXT_MAX, step
 from backend.graph.state import GraphState, Question, QuestionOption, node_update
 from backend.nodes.stylist_agent import (  # noqa: F401  (re-exported for callers and tests)
-    AGENT_TOOLS, MAX_RETRIES, MAX_TURNS, AgentResult, ClaudeAgent, room_brief, run_agent,
+    AGENT_TOOLS, MAX_RETRIES, MAX_TURNS, REPO_ROOT, AgentResult, ClaudeAgent, room_brief,
+    run_agent,
 )
 from backend.schemas.room import Room
 from backend.tools.catalog import get_catalog
@@ -57,12 +65,40 @@ SHRINK = 0.85        # a smaller replacement takes at most this share of the old
 NEVER_DROP = {"sofa"}  # majlis seats depend on them
 FLAT = {"rug", "prayer_mat"}  # lie on the floor: removing them frees no walking space
 
+LLM_ENV = "GHURFA_STYLIST_LLM"   # "claude" turns the agent on in the graph; anything else: off
+AUTO = object()                    # stylist(state): pick the LLM from the environment
+
 log = logging.getLogger(__name__)
 
 
 def fit(text: str) -> str:
     text = " ".join(text.split())
     return text if len(text) <= STEP_TEXT_MAX else text[: STEP_TEXT_MAX - 1].rstrip() + "…"
+
+
+@lru_cache(maxsize=1)
+def _claude() -> ClaudeAgent | None:
+    try:
+        return ClaudeAgent()
+    except Exception as e:  # no key, SDK missing, bad config: the safe picker takes over
+        log.warning("%s=claude but Claude could not start: %s", LLM_ENV, type(e).__name__)
+        return None
+
+
+def _under_pytest() -> bool:
+    return "PYTEST_CURRENT_TEST" in os.environ
+
+
+def default_llm() -> ClaudeAgent | None:
+    """The Stylist's LLM when the caller (the graph) passes none."""
+    from dotenv import load_dotenv
+
+    load_dotenv(REPO_ROOT / ".env")  # never overrides variables that are already set
+    if os.environ.get(LLM_ENV, "").strip().lower() != "claude":
+        return None
+    if _under_pytest():  # tests pass their own fake llm
+        return None
+    return _claude()
 
 
 def _run_llm(room: Room, llm) -> AgentResult:
@@ -193,7 +229,7 @@ def lighten_for_layout(state: GraphState) -> dict:
     return node_update(NODE, room, events=events)
 
 
-def stylist(state: GraphState, llm=None) -> dict:
+def stylist(state: GraphState, llm=AUTO) -> dict:
     """Reads: room, style_dna, intake (style_lead), owned items, checks; fit_requests from the
     Solver. Writes: items (selection, unplaced); questions (style_lead) and clears fit_requests."""
     if state.get("fit_requests"):
@@ -209,6 +245,9 @@ def stylist(state: GraphState, llm=None) -> dict:
         events.append(step(NODE, LABEL, fit(question.text)))
     if room.style_dna is None or not room.style_dna.styles:
         events.append(step(NODE, LABEL, "No taste profile yet: choosing by fit and price."))
+
+    if llm is AUTO:
+        llm = default_llm()
 
     # Picking uses the user's chosen lead style, if any; the written Room keeps its style_dna.
     lead = room.intake.style_lead if room.intake else None
