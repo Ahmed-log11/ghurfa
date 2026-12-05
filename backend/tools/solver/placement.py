@@ -33,6 +33,10 @@ WALL_CATS = frozenset({"bed", "wardrobe", "nightstand", "sofa", "desk", "tv_unit
 DROP_ORDER = ("decor", "lighting", "table", "desk_chair", "bench", "tv_unit", "desk",
               "nightstand", "rug", "sofa", "wardrobe", "bed")
 HARD_WEIGHT = 1000.0
+# The smallest real piece of each kind (w x d, cm): a single bed is 90 x 190, and so on.
+# A fit request never asks for less: below this, no product of that kind exists anywhere.
+MIN_SIZE_CM = {"bed": (90.0, 190.0), "wardrobe": (50.0, 45.0), "sofa": (120.0, 70.0), "desk": (60.0, 40.0),
+               "tv_unit": (80.0, 30.0), "nightstand": (30.0, 30.0), "table": (40.0, 40.0)}
 SNAP = 0.5  # positions are kept on a 0.5 cm grid so they round-trip through JSON exactly
 
 
@@ -161,11 +165,18 @@ class Annealer:
         self.beds = [i for i in range(n) if cats[i] == "bed"]
         self.sofas = [i for i in range(n) if cats[i] == "sofa"]
         self.tables = [i for i in range(n) if cats[i] == "table"]
+        self._seen: dict = {}
 
     def cost(self, poses):
-        g = Geo(self.ctx, poses)
-        h = hard_penalty(g)
-        return HARD_WEIGHT * h + soft_cost(g), h
+        key = tuple(poses)  # positions are on a 0.5 cm grid, so layouts repeat often
+        hit = self._seen.get(key)
+        if hit is None:
+            g = Geo(self.ctx, poses)
+            h = hard_penalty(g)
+            hit = self._seen[key] = (HARD_WEIGHT * h + soft_cost(g), h)
+            if len(self._seen) > 50000:
+                self._seen.clear()
+        return hit
 
     def _attach(self, i, genes, poses):
         """Targeted move: nightstand beside the bed head, rug/table onto its anchor."""
@@ -260,24 +271,29 @@ class Annealer:
         return best_poses, best_h, best
 
 
+def _steps(lo: float, hi: float, step: float):
+    """lo, lo + step, ... up to hi; just the middle when the range is empty (the item is
+    longer than the room: it is still placed, and inside_room reports it)."""
+    if lo > hi + 1e-9:
+        yield (lo + hi) / 2
+        return
+    t = lo
+    while t <= hi + 1e-9:
+        yield t
+        t += step
+
+
 def _candidates(enc: Encoder, i: int, step: float = 5.0, free_step: float = 20.0):
     if enc.is_wall[i]:
         for wall in enc.walls_ok[i]:
-            lo, hi = enc.t_range(i, wall)
-            t = lo
-            while t <= hi + 1e-9:
+            for t in _steps(*enc.t_range(i, wall), step):
                 yield enc.wall_gene(i, wall, t)
-                t += step
         return
     for rot in enc.rots[i]:
         (xl, xh), (yl, yh) = enc.xy_range(i, rot)
-        y = yl
-        while y <= yh + 1e-9:
-            x = xl
-            while x <= xh + 1e-9:
+        for y in _steps(yl, yh, free_step):
+            for x in _steps(xl, xh, free_step):
                 yield enc.free_gene(i, x, y, rot)
-                x += free_step
-            y += free_step
 
 
 def greedy_genes(ctx: Ctx, fixed: dict):
@@ -448,8 +464,16 @@ def _fit_request(ctx: Ctx, g: Geo, i: int, failed_rules, fixed: dict) -> FitRequ
         if room_opts:
             req.message = f"no space for a {cat} next to the other items"
         return req
+    min_w, min_d = MIN_SIZE_CM.get(spec.cat, (0.0, 0.0))
+    def real(options):  # sizes a real piece can have
+        return [o for o in options if o[0] >= min_w - EPS and o[1] >= min_d - EPS]
+
+    if not real(opts) and not real(room_opts):
+        req.message = (f"no space for any {cat} here (the smallest is {min_w:.0f} x {min_d:.0f} cm): "
+                       f"the room itself is too small for one")
+        return req
     at_depth = [o for o in opts if o[1] >= spec.d - EPS]
-    room_at_depth = [o for o in room_opts if o[1] >= spec.d - EPS]
+    room_at_depth = [o for o in room_opts if o[1] >= spec.d - EPS and o[0] >= min_w - EPS]
     if at_depth and room_at_depth:
         mw_now = max(o[0] for o in at_depth)
         mw = min(max(o[0] for o in room_at_depth), spec.w - 1)
@@ -459,11 +483,15 @@ def _fit_request(ctx: Ctx, g: Geo, i: int, failed_rules, fixed: dict) -> FitRequ
             req.message = (f"need a {cat} under {spec.w:.0f} cm wide: the current one fits the free floor "
                            f"but breaks {', '.join(failed_rules) or 'the rules'}")
         else:
-            req.max_w_cm, req.max_d_cm = mw, spec.d
-            req.message = (f"need a {cat} under {mw:.0f} cm wide (at {spec.d:.0f} cm deep); "
+            # Ask for what is free next to the other items as placed: asking only for "1 cm less"
+            # (the empty room's limit) makes the Stylist creep down 1 cm a round. The empty
+            # room's limit is used only when nothing real fits next to the others.
+            target = mw_now if mw_now >= min_w - EPS else mw
+            req.max_w_cm, req.max_d_cm = target, spec.d
+            req.message = (f"need a {cat} under {target:.0f} cm wide (at {spec.d:.0f} cm deep); "
                            f"{mw_now:.0f} cm is free next to the other items as placed now")
     else:
-        w, d = max(opts, key=lambda o: o[0] * o[1])
+        w, d = max(real(opts) or real(room_opts), key=lambda o: o[0] * o[1])
         req.max_w_cm, req.max_d_cm = w, d
         req.message = f"need a {cat} at most {w:.0f} cm wide and {d:.0f} cm deep"
     return req
@@ -519,15 +547,20 @@ def _solve_subset(room, keep, fixed, seed, iters, restarts):
     return ok, poses, Geo(sctx, poses), sub
 
 
-def diagnose(room: dict, fixed: dict, failed_rules, seed: int = 0, iters: int = 2000, restarts: int = 3):
+def diagnose(room: dict, fixed: dict, failed_rules, seed: int = 0, iters: int = 2000, restarts: int = 3,
+             too_big=()):
     """Which item(s) do not fit? Drop items one at a time in DROP_ORDER and re-solve.
-    Locked items (pinned / keep_items) are never dropped. Returns (requests, notes)."""
+    Locked items (pinned / keep_items) are never dropped. Items in `too_big` cannot stand
+    inside the room at all: they are dropped first, and asked for whatever else is needed.
+    Returns (requests, notes)."""
     n = len(room["items"])
     locked = set(fixed)
     order = [i for cat in DROP_ORDER for i in range(n)
-             if room["items"][i]["category"] == cat and i not in locked]
-    order += [i for i in range(n) if i not in order and i not in locked]
+             if room["items"][i]["category"] == cat and i not in locked and i not in too_big]
+    order += [i for i in range(n) if i not in order and i not in locked and i not in too_big]
     notes = []
+    if too_big:
+        return _diagnose_from(room, fixed, failed_rules, seed, iters, restarts, list(too_big), order, notes)
     tried_cats = set()
     for i in order:
         # identical items (same product, same category) give the same answer: try one
@@ -539,19 +572,29 @@ def diagnose(room: dict, fixed: dict, failed_rules, seed: int = 0, iters: int = 
         ok, _, geo, _ = _solve_subset(room, keep, fixed, seed, iters, restarts)
         if ok:
             return [_fit_request(Ctx(room), _lift(geo, keep, n, Ctx(room)), i, failed_rules, fixed)], notes
-    # No single item: drop cumulatively, then put back what is not needed.
-    dropped = []
-    for i in order:
+    return _diagnose_from(room, fixed, failed_rules, seed, iters, restarts, [], order, notes)
+
+
+def _diagnose_from(room, fixed, failed_rules, seed, iters, restarts, must, order, notes):
+    """Drop `must`, then more items cumulatively until the rest passes; then put back what
+    is not needed (never the `must` items)."""
+    n = len(room["items"])
+    dropped = list(must)
+    keep = [k for k in range(n) if k not in dropped]
+    ok = bool(must) and _solve_subset(room, keep, fixed, seed, iters, restarts)[0]
+    for i in ([] if ok else order):
         dropped.append(i)
         keep = [k for k in range(n) if k not in dropped]
         ok, _, _, _ = _solve_subset(room, keep, fixed, seed, iters, restarts)
         if ok:
             break
     else:
-        notes.append("no combination of movable items passes: the locked items or the room itself "
-                     "break the rules (" + ", ".join(failed_rules) + ")")
-        return [], notes
-    for i in list(reversed(dropped[:-1])):
+        if not ok:
+            notes.append("no combination of movable items passes: the locked items or the room itself "
+                         "break the rules (" + ", ".join(failed_rules) + ")")
+            return [_fit_request(Ctx(room), Geo(Ctx(room), [fixed.get(k) for k in range(n)], partial=True),
+                                 i, failed_rules, fixed) for i in must], notes
+    for i in [k for k in reversed(dropped[:-1]) if k not in must]:
         trial = [k for k in dropped if k != i]
         keep = [k for k in range(n) if k not in trial]
         ok, _, _, _ = _solve_subset(room, keep, fixed, seed, iters, restarts)
@@ -598,7 +641,8 @@ def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, r
     requests = []
     if not all_pass(outcomes) and diagnose_failures:
         failed = [o.id for o in outcomes if o.applies and o.level == "hard" and not o.passed]
-        requests, more = diagnose(room, fixed, failed, seed)
+        too_big = [i for i in range(len(poses)) if poses[i] is None and i not in fixed]
+        requests, more = diagnose(room, fixed, failed, seed, too_big=too_big)
         notes += more
     return {
         "room": _write(room, poses, outcomes),

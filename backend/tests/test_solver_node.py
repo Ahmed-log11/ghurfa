@@ -85,7 +85,8 @@ def test_piece_that_does_not_fit_is_reported_not_resized(room):
     new = out["room"]
     assert not new.checks.all_rules_pass and new.checks.failed
     texts = [e.text for e in out["events"]]
-    assert any(t.startswith("need a") for t in texts)  # what would fit, for the Coordinator / Stylist
+    asks = [e for e in out["events"] if e.label == "Coordinator"]  # the Coordinator asks the Stylist
+    assert asks and all("Stylist" in e.text for e in asks)
     assert all(len(t) <= STEP_TEXT_MAX and e.node == NODE for t, e in zip(texts, out["events"]))
     assert [(i.w_cm, i.d_cm) for i in new.items] == [(200, 60), (168, 212)]
 
