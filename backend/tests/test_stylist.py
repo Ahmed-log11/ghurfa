@@ -443,61 +443,6 @@ def test_claude_api_error_uses_the_fallback(room):
 
 
 # ---------------------------------------------------------------------------
-# In the graph: stylist(state) with no llm picks Claude from GHURFA_STYLIST_LLM
-# ---------------------------------------------------------------------------
-
-
-@pytest.fixture
-def claude_switch(monkeypatch):
-    """Turn the switch on as if outside pytest, with a fake Claude instead of the real API."""
-    stylist_mod._claude.cache_clear()
-    fake = FakeClaude([claude_msg(use("submit_selection", picks=GOOD))])
-    monkeypatch.setattr(stylist_mod, "_claude", lambda: ClaudeAgent(client=fake))
-    monkeypatch.setenv(stylist_mod.LLM_ENV, "claude")
-    monkeypatch.setattr(stylist_mod, "_under_pytest", lambda: False)
-    return fake
-
-
-def test_graph_call_runs_claude_when_switched_on(room, claude_switch):
-    out = stylist(initial_state(room))  # how graph.py calls it: no llm
-    assert len(claude_switch.calls) == 1
-    assert out["room"].items[0].reason == GOOD[0]["reason"]
-    assert "Used the safe picker for this room." not in texts(out)
-
-
-@pytest.mark.parametrize("value", ["", "off", "openai"])
-def test_switch_off_uses_the_code_picker(room, claude_switch, monkeypatch, value):
-    monkeypatch.setenv(stylist_mod.LLM_ENV, value)
-    out = stylist(initial_state(room))
-    assert claude_switch.calls == [] and len(out["room"].items) == 8
-    assert "Used the safe picker for this room." not in texts(out)  # no LLM was asked
-
-
-def test_never_on_inside_pytest(room, claude_switch, monkeypatch):
-    monkeypatch.undo()  # the real check again, with the switch on
-    monkeypatch.setenv(stylist_mod.LLM_ENV, "claude")
-    assert stylist_mod._under_pytest()
-    stylist(initial_state(room))
-    assert claude_switch.calls == []
-
-
-def test_claude_that_cannot_start_falls_back(room, monkeypatch):
-    def broken(*a, **k):
-        raise RuntimeError("no API key")
-    real = stylist_mod._claude
-    real.cache_clear()
-    monkeypatch.setattr(stylist_mod, "ClaudeAgent", broken)  # what the real _claude builds
-    monkeypatch.setattr(stylist_mod, "_under_pytest", lambda: False)
-    monkeypatch.setenv(stylist_mod.LLM_ENV, "claude")
-    try:
-        assert stylist_mod.default_llm() is None
-        out = stylist(initial_state(room))
-    finally:
-        real.cache_clear()
-    assert len(out["room"].items) == 8
-
-
-# ---------------------------------------------------------------------------
 # Taste conflict: question, answer, picking with the answer
 # ---------------------------------------------------------------------------
 
