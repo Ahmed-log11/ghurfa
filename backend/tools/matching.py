@@ -1,9 +1,353 @@
 """
 matching.py
 
-Owner: Person 3 (Products)
-Purpose: Product matching: fit (size limits from Solver), budget, closeness to Style DNA, whole-room coherence; ranked shortlist per category.
-Reads (Room state): room, style_dna, intake, checks
+Owner: Shaden (Products)
+Purpose: Product matching: room type, fit (size limits from the Solver), budget, seats,
+closeness to the Style DNA, whole-room coherence; ranked shortlist per category.
+Reads (Room state): room, style_dna, intake (keep_items, through the Solver)
 
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
+Two layers:
+- Plain functions (`match`, `product_info`, `score_set`, `to_item`) take a Room and are
+  what the nodes and tests call.
+- LLM tools (`match_products`, `get_product`, `score_room_set`) wrap them. The LLM only
+  sends filters (category, max price, ids); the Room comes from `room_context(room)`,
+  which the Stylist node sets before running the agent. Sizes and prices in every
+  output are copied from the catalog, never from the LLM.
+
+Scoring: `ScoreParts(taste, clip)`. v1 uses taste only (sum of Style DNA weights of the
+product's style tags, capped at 1). When CLIP similarity exists (ml/products/embed_catalog.py),
+pass it as `clip_scores` and `combine()` mixes both. Ties go to the cheaper product.
 """
+
+from __future__ import annotations
+
+from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator, Mapping
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
+from backend.tools.catalog import Catalog, Product, get_catalog
+from backend.tools.registry import ToolInputError, tool
+from backend.tools.solver.stylist_api import product_fits, size_limits
+
+CLIP_WEIGHT = 0.5  # share of the final score from CLIP, once CLIP scores are passed in
+
+# Filters in the order they run. Each dropped product is counted under the first one it fails.
+FILTERS = ("room_type", "fits", "price", "seats", "excluded", "unverified")
+
+
+# ---------------------------------------------------------------------------
+# Scoring
+# ---------------------------------------------------------------------------
+
+
+class ScoreParts(BaseModel):
+    taste: float = Field(ge=0, le=1)                  # Style DNA tags
+    clip: float | None = Field(default=None, ge=0, le=1)  # image/text similarity, later
+
+    def combine(self, clip_weight: float = CLIP_WEIGHT) -> float:
+        if self.clip is None:
+            return self.taste
+        return round((1 - clip_weight) * self.taste + clip_weight * self.clip, 4)
+
+
+def taste_score(style_tags: tuple[str, ...] | list[str], dna: StyleDNA | None) -> float:
+    """Sum of the Style DNA weights of the product's tags, capped at 1. No DNA: 0."""
+    if dna is None or not dna.styles:
+        return 0.0
+    return round(min(1.0, sum(dna.styles.get(t, 0.0) for t in style_tags)), 4)
+
+
+# ---------------------------------------------------------------------------
+# Output shapes (shared by functions and tools)
+# ---------------------------------------------------------------------------
+
+
+class ProductInfo(BaseModel):
+    """Catalog facts of one product, as the LLM may quote them."""
+
+    product_id: str
+    name: str
+    category: Category
+    store: str
+    w_cm: float
+    d_cm: float
+    h_cm: float
+    price_sar: float
+    style_tags: list[str]
+    room_type: str
+    seats: int | None
+    verified: bool
+    url: str
+    image_file: str
+
+    @classmethod
+    def of(cls, p: Product) -> ProductInfo:
+        return cls(
+            product_id=p.product_id, name=p.name, category=p.category, store=p.store,
+            w_cm=p.width_cm, d_cm=p.depth_cm, h_cm=p.height_cm, price_sar=p.price_sar,
+            style_tags=list(p.style_tags), room_type=p.room_type, seats=p.seats,
+            verified=p.verified, url=p.url, image_file=p.image_file,
+        )
+
+
+class Candidate(ProductInfo):
+    taste_score: float
+    clip_score: float | None = None
+    score: float
+
+
+class Dropped(BaseModel):
+    room_type: int = 0
+    fits: int = 0
+    price: int = 0
+    seats: int = 0
+    excluded: int = 0
+    unverified: int = 0
+
+
+class MatchResult(BaseModel):
+    category: Category
+    candidates: list[Candidate]
+    in_category: int   # catalog products of this category before filtering
+    passed: int        # products left after all filters (candidates is the top `limit`)
+    dropped: Dropped
+    notes: list[str] = Field(default_factory=list)
+
+
+class RoomSetScore(BaseModel):
+    item_count: int
+    main_style: str | None
+    main_style_share: float = Field(ge=0, le=1)   # share of items carrying main_style
+    style_counts: dict[str, int]
+    outliers: list[str]                           # product ids without main_style
+    avg_taste_score: float = Field(ge=0, le=1)
+    total_sar: float = Field(ge=0)
+
+
+# ---------------------------------------------------------------------------
+# Plain functions
+# ---------------------------------------------------------------------------
+
+
+def match(
+    room: Room,
+    category: str,
+    *,
+    max_price_sar: float | None = None,
+    min_seats: int | None = None,
+    exclude_ids: tuple[str, ...] | list[str] = (),
+    include_unverified: bool = False,
+    limit: int = 5,
+    clip_scores: Mapping[str, float] | None = None,
+    catalog: Catalog | None = None,
+) -> MatchResult:
+    """Ranked shortlist for one category. See FILTERS for the filter order."""
+    catalog = catalog or get_catalog()
+    pool = catalog.by_category(category)
+    dropped = Counter()
+    notes: list[str] = []
+
+    limits = size_limits(room.model_dump(by_alias=True))
+    has_limit = category in limits["limits"]
+    if not has_limit:
+        notes.append(f"no size limit for {category}: size not checked")
+    elif not limits["limits"][category]["options"]:
+        notes.append(f"no free space left for any {category}")
+
+    excluded = set(exclude_ids)
+    kept: list[Product] = []
+    for p in pool:
+        if not p.suits_room(room.room.type):
+            dropped["room_type"] += 1
+        elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
+            dropped["fits"] += 1
+        elif max_price_sar is not None and p.price_sar > max_price_sar:
+            dropped["price"] += 1
+        elif min_seats is not None and (p.seats is None or p.seats < min_seats):
+            dropped["seats"] += 1
+        elif p.product_id in excluded:
+            dropped["excluded"] += 1
+        elif not p.verified and not include_unverified:
+            dropped["unverified"] += 1
+        else:
+            kept.append(p)
+
+    clip_scores = clip_scores or {}
+    ranked: list[Candidate] = []
+    for p in kept:
+        parts = ScoreParts(taste=taste_score(p.style_tags, room.style_dna),
+                           clip=clip_scores.get(p.product_id))
+        ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
+                                clip_score=parts.clip, score=parts.combine()))
+    ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
+
+    if room.style_dna is None or not room.style_dna.styles:
+        notes.append("no Style DNA yet: ranked by price only")
+    return MatchResult(
+        category=category, candidates=ranked[:limit], in_category=len(pool),
+        passed=len(ranked), dropped=Dropped(**dropped), notes=notes,
+    )
+
+
+def product_info(product_id: str, catalog: Catalog | None = None) -> ProductInfo:
+    return ProductInfo.of((catalog or get_catalog()).get(product_id))
+
+
+def score_set(
+    product_ids: list[str], dna: StyleDNA | None, catalog: Catalog | None = None
+) -> RoomSetScore:
+    """How well a set of products goes together (repeats count, e.g. two nightstands)."""
+    catalog = catalog or get_catalog()
+    products = [catalog.get(pid) for pid in product_ids]
+    if not products:
+        return RoomSetScore(item_count=0, main_style=None, main_style_share=0, style_counts={},
+                            outliers=[], avg_taste_score=0, total_sar=0)
+    counts = Counter(t for p in products for t in p.style_tags)
+    weights = dna.styles if dna is not None else {}
+    # Most items first; a tie goes to the style the user likes more, then by name.
+    main = min(counts, key=lambda t: (-counts[t], -weights.get(t, 0.0), t))
+    tastes = [taste_score(p.style_tags, dna) for p in products]
+    return RoomSetScore(
+        item_count=len(products),
+        main_style=main,
+        main_style_share=round(counts[main] / len(products), 4),
+        style_counts=dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))),
+        outliers=list(dict.fromkeys(p.product_id for p in products if main not in p.style_tags)),
+        avg_taste_score=round(sum(tastes) / len(tastes), 4),
+        total_sar=round(sum(p.price_sar for p in products), 2),
+    )
+
+
+def to_item(product_id: str, reason: str, catalog: Catalog | None = None) -> Item:
+    """A Room item for the Stylist's selection. Size and price come from the catalog;
+    the position stays empty until the Solver places it."""
+    if not reason or not reason.strip():
+        raise ValueError("every selected item needs a reason")
+    p = (catalog or get_catalog()).get(product_id)
+    return Item(
+        product_id=p.product_id, category=p.category,
+        w_cm=p.width_cm, d_cm=p.depth_cm, h_cm=p.height_cm, price_sar=p.price_sar,
+        reason=reason.strip(),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Room context for the LLM tools
+# ---------------------------------------------------------------------------
+
+_room: ContextVar[Room | None] = ContextVar("matching_room", default=None)
+
+
+@contextmanager
+def room_context(room: Room) -> Iterator[Room]:
+    """Run the Stylist's tools against this room: `with room_context(room): agent.invoke(...)`."""
+    token = _room.set(room)
+    try:
+        yield room
+    finally:
+        _room.reset(token)
+
+
+def current_room() -> Room:
+    room = _room.get()
+    if room is None:
+        raise RuntimeError("matching tools need a room: wrap the call in room_context(room)")
+    return room
+
+
+# ---------------------------------------------------------------------------
+# LLM tools
+# ---------------------------------------------------------------------------
+
+_Strict = ConfigDict(extra="forbid")
+ProductIdStr = Field(pattern=PRODUCT_ID_PATTERN)
+
+
+class MatchProductsIn(BaseModel):
+    model_config = _Strict
+
+    category: Category
+    max_price_sar: float | None = Field(default=None, gt=0, description="Drop products above this price.")
+    min_seats: int | None = Field(default=None, ge=1, le=20, description="Seating only: at least this many seats.")
+    exclude_ids: list[str] = Field(default_factory=list, max_length=200,
+                                   description="Product ids to leave out (already rejected or picked).")
+    include_unverified: bool = Field(default=False, description="Also return products not yet checked by the team.")
+    limit: int = Field(default=5, ge=1, le=20)
+
+
+class GetProductIn(BaseModel):
+    model_config = _Strict
+
+    product_id: str = ProductIdStr
+
+
+class ScoreRoomSetIn(BaseModel):
+    model_config = _Strict
+
+    product_ids: list[str] = Field(min_length=1, max_length=40)
+
+
+def _check_ids(ids: list[str]) -> None:
+    import re
+
+    bad = [i for i in ids if not re.match(PRODUCT_ID_PATTERN, i)]
+    if bad:
+        raise ToolInputError(f"not product ids (format p_XXXX): {bad}")
+
+
+def _known(ids: list[str]) -> None:
+    catalog = get_catalog()
+    unknown = [i for i in ids if i not in catalog]
+    if unknown:
+        raise ToolInputError(f"unknown product ids: {unknown}")
+
+
+@tool(
+    name="match_products",
+    description=(
+        "Ranked shortlist of catalog products for one category in the current room. "
+        "Keeps only products for this room type that fit the room, within max price and seats, "
+        "best match to the user's taste first (ties: cheaper first). "
+        "`dropped` says how many each filter removed, to explain an empty list. "
+        "Sizes and prices in the result are the catalog's: quote them exactly."
+    ),
+    input=MatchProductsIn,
+    output=MatchResult,
+)
+def match_products(args: MatchProductsIn) -> MatchResult:
+    _check_ids(args.exclude_ids)
+    return match(
+        current_room(), args.category, max_price_sar=args.max_price_sar, min_seats=args.min_seats,
+        exclude_ids=args.exclude_ids, include_unverified=args.include_unverified, limit=args.limit,
+    )
+
+
+@tool(
+    name="get_product",
+    description="Exact size (cm), price (SAR), style tags and store of one catalog product, by id.",
+    input=GetProductIn,
+    output=ProductInfo,
+)
+def get_product(args: GetProductIn) -> ProductInfo:
+    _known([args.product_id])
+    return product_info(args.product_id)
+
+
+@tool(
+    name="score_room_set",
+    description=(
+        "How well a set of products goes together in the current room: main style, share of "
+        "items carrying it, outliers (ids without it), average taste score and total price in SAR. "
+        "List a product twice if it is used twice."
+    ),
+    input=ScoreRoomSetIn,
+    output=RoomSetScore,
+)
+def score_room_set(args: ScoreRoomSetIn) -> RoomSetScore:
+    _check_ids(args.product_ids)
+    _known(args.product_ids)
+    return score_set(args.product_ids, current_room().style_dna)

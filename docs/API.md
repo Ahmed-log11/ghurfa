@@ -35,7 +35,8 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
     "majlis_layout": null,
     "guest_count": null,
     "priorities": ["storage"],
-    "notes": "free text from the user"
+    "notes": "free text from the user",
+    "style_lead": null
   },
   "style_dna": {
     "styles": {"modern_najdi": 0.52, "warm_modern": 0.32, "classic_gulf": 0.16},
@@ -77,10 +78,39 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 | `openings` | Room scout node (Person 2); user confirms on screen 2 |
 | `style_dna` | Taste tools (Ahmed) |
 | `intake` | Coordinator (Person 4) |
-| `items` (selection) | Stylist (Person 3) |
+| `items` (selection) | Stylist (Shaden) |
 | `items` (positions), `checks` | Solver (Person 4) |
-| `budget` | Budget tool (Person 3) |
+| `budget` | Budget tool (Shaden) |
 | `renders` | Render node (Person 2) |
+
+### `budget.suggestions`
+Written by the Budget tool. Each entry is one cheaper swap; every number is from the catalog.
+
+```json
+{
+  "product_id": "p_0003", "item_indexes": [1, 2], "category": "nightstand",
+  "alternative_id": "p_3015", "alternative_name": "Oak nightstand small",
+  "alternative_url": "https://www.abyat.com/...", "alternative_image_url": "https://...jpg",
+  "price_sar": 349, "alternative_price_sar": 199,
+  "saving_sar": 300, "shared_styles": ["japandi"], "fit": "smaller",
+  "reason": "Same japandi style, 300 SAR less for 2 items, no bigger than the current one"
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `product_id` | Current product |
+| `item_indexes` | Positions in `items` it replaces (identical items are swapped together) |
+| `category` | Same for both products |
+| `alternative_id` | Suggested product |
+| `alternative_name`, `alternative_url`, `alternative_image_url` | Catalog name, store page and main image of the suggested product |
+| `price_sar`, `alternative_price_sar` | Price of one current / one alternative product |
+| `saving_sar` | Saving for all `item_indexes` together |
+| `shared_styles` | Style tags both products carry (at least one) |
+| `fit` | `smaller` (no bigger in width and depth) or `solver` (layout re-solved, all rules pass) |
+| `reason` | One-line text from a template, not an LLM |
+
+Owned items (`intake.keep_items`) are never swapped and not counted in `total_sar`.
 
 ### Coordinates
 - Origin (0, 0) is the **north-west corner** of the room, seen from above.
@@ -95,8 +125,9 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 | `room.type` | `bedroom`, `majlis` |
 | `photos[].wall`, `openings[].wall` | `north`, `east`, `south`, `west` |
 | `openings[].kind` | `door`, `window`, `ac` |
-| `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat` (same as `docs/CATALOG.md`) |
+| `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat`, `tv_unit`, `desk` (same as `docs/CATALOG.md`). `tv_unit` is the TV stand; the TV itself is not a catalog product |
 | `style_dna.styles` keys | `modern_najdi`, `minimal`, `classic_gulf`, `japandi`, `contemporary`, `warm_modern`, `scandinavian` (same as catalog `style_tags`); weights sum to 1 |
+| `intake.style_lead` | One of the style tags, or `null`. The user's answer to the Stylist's `style_lead` question (section 3) |
 
 ---
 
@@ -202,8 +233,8 @@ Response: updated `style_dna`.
 | `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Person 4 (route), Ahmed (graph + events) |
 | `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
 | `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
-| `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Person 3 |
-| `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Person 3 |
+| `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Shaden |
+| `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Shaden |
 | `POST` | `/assist` | Side assistant on any screen | Ahmed |
 
 `POST /rooms/{id}/edit` request and response:
@@ -248,6 +279,24 @@ data: {"room_id": "room_01", "all_rules_pass": true}
 
 Every node must emit at least one `step` event. Keep `text` under 140 characters, in the user's language.
 `node` is the node id from `FIELD_OWNERS` in `backend/graph/state.py` (e.g. `room_scout`, `stylist`, `solver`); `label` is the name the user sees.
+
+### Questions for the user
+A node that needs the user's input does not stop the design: it keeps going with a sensible default
+and adds a `Question` to `questions` in the graph state (`backend/graph/state.py`). The `/design`
+route shows it after `done`; the answer is saved to `answer_field` (through `POST /rooms/{id}/intake`
+for `intake.*` fields) and the next run uses it.
+
+```json
+{"node": "stylist", "id": "style_lead",
+ "text": "Your picks mix Minimal and Classic Gulf. Which should lead the room?",
+ "options": [{"value": "minimal", "label": "Minimal"}, {"value": "classic_gulf", "label": "Classic Gulf"}],
+ "answer_field": "intake.style_lead"}
+```
+
+### "Doesn't fit" requests (Solver -> Stylist)
+`fit_requests` in the graph state holds the Solver's `FitRequest.as_dict()` entries
+(`backend/tools/solver/placement.py`). The Stylist swaps only those items for real catalog products
+that fit (each checked with `try_product`), leaves them unplaced for the Solver, and clears the list.
 
 ---
 

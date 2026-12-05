@@ -141,11 +141,27 @@ def test_node_writing_a_field_it_does_not_own_fails_cleanly(mock_room, sample):
     assert events[-1].all_rules_pass is False
 
 
-def test_missing_real_nodes_fail_cleanly(mock_room):
-    """No nodes passed: the real ones are loaded; stubs that are not ready fail as a step."""
+def test_missing_real_nodes_fail_cleanly(mock_room, monkeypatch):
+    """No nodes passed: the real ones are loaded; a node that is not built yet is skipped
+    with a step event, and the run still ends with done. No API key: no real LLM calls."""
+    import backend.graph.graph as graph_mod
+
+    monkeypatch.setattr(graph_mod, "ENV_FILE", graph_mod.ENV_FILE.with_name("no-such.env"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
     events = list(run_design(mock_room))
     assert isinstance(events[0], StepEvent) and events[0].node == "room_scout"
-    assert isinstance(events[-1], DoneEvent) and events[-1].all_rules_pass is False
+    assert isinstance(events[-1], DoneEvent)
+
+
+def test_node_not_built_yet_is_skipped(sample):
+    from backend.graph.graph import _not_ready
+
+    nodes = placeholder_nodes(sample)
+    nodes["render"] = _not_ready("render", "no module yet")
+    events = list(run_design(sample, nodes))
+    texts = [e.text for e in events if isinstance(e, StepEvent) and e.node == "render"]
+    assert texts == ["Render is not ready yet, skipped."]
+    assert isinstance(events[-1], DoneEvent)
 
 
 def test_nodes_are_plugged_in_by_name(sample):
@@ -153,3 +169,22 @@ def test_nodes_are_plugged_in_by_name(sample):
     assert set(nodes) == set(NODE_ORDER)
     with pytest.raises(ValueError, match="missing"):
         build_graph({k: v for k, v in nodes.items() if k != "render"})
+
+
+def test_real_stylist_gets_the_llm_when_a_key_is_set(monkeypatch):
+    """Design runs give the Stylist its Claude agent; without a key it uses the code picker."""
+    import backend.graph.graph as graph_mod
+    import backend.nodes.stylist_agent as agent_mod
+
+    monkeypatch.setattr(graph_mod, "ENV_FILE", graph_mod.ENV_FILE.with_name("no-such.env"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert graph_mod.stylist_llm() is None
+    assert "llm" not in getattr(graph_mod.load_nodes()["stylist"], "keywords", {})
+
+    class FakeAgent:  # stands in for ClaudeAgent: no network, no real key
+        pass
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    monkeypatch.setattr(agent_mod, "ClaudeAgent", FakeAgent)
+    stylist = graph_mod.load_nodes()["stylist"]
+    assert isinstance(stylist.keywords["llm"], FakeAgent)
