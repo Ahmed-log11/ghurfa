@@ -45,7 +45,7 @@ def budget(state: GraphState) -> dict:
     """Reads: items, intake (budget_sar, keep_items). Writes: budget."""
     room = state["room"]
     if not room.items:
-        return node_update(NODE, room, events=[step(NODE, LABEL, "No pieces to price yet.")])
+        return node_update(NODE, room, events=[step(NODE, LABEL, "No pieces picked yet, nothing to price.")])
 
     limit = room.intake.budget_sar if room.intake else None
     try:

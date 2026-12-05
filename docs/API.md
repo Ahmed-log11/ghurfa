@@ -125,7 +125,7 @@ Owned items (`intake.keep_items`) are never swapped and not counted in `total_sa
 | `room.type` | `bedroom`, `majlis` |
 | `photos[].wall`, `openings[].wall` | `north`, `east`, `south`, `west` |
 | `openings[].kind` | `door`, `window`, `ac` |
-| `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat` (same as `docs/CATALOG.md`) |
+| `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat`, `tv_unit`, `desk` (same as `docs/CATALOG.md`). `tv_unit` is the TV stand; the TV itself is not a catalog product |
 | `style_dna.styles` keys | `modern_najdi`, `minimal`, `classic_gulf`, `japandi`, `contemporary`, `warm_modern`, `scandinavian` (same as catalog `style_tags`); weights sum to 1 |
 | `intake.style_lead` | One of the style tags, or `null`. The user's answer to the Stylist's `style_lead` question (section 3) |
 

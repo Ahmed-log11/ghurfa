@@ -34,9 +34,11 @@
 | `rug` | سجاد | 6 |
 | `lighting` | أباجورات ولمبات أرضية ومعلقة | 6 |
 | `decor` | لوحات ومرايا ومزهريات | 8 |
-| `desk_chair` | مكاتب وكراسي مكتب | 5 |
+| `desk_chair` | كراسي مكتب | 5 |
+| `desk` | مكاتب | 3 |
+| `tv_unit` | طاولات تلفزيون (الطاولة بس، التلفزيون نفسه مو منتج) | 3 |
 | `prayer_mat` | سجادات صلاة | 3 |
-| **المجموع** | | **60** |
+| **المجموع** | | **66** |
 
 داخل كل فئة نوّع في الستايل والسعر (رخيص ومتوسط وغالي).
 
@@ -164,9 +166,9 @@ Output I need:
 
 Rules:
 - Dimensions in cm, order width, depth, height, taken from the store page only. Product size, not box size. If missing, skip the product.
-- category must be one of: bed, wardrobe, nightstand, sofa, table, rug, lighting, decor, desk_chair, prayer_mat
+- category must be one of: bed, wardrobe, nightstand, sofa, table, rug, lighting, decor, desk_chair, prayer_mat, desk, tv_unit
 - style_tags: one or two of: modern_najdi, minimal, classic_gulf, japandi, contemporary, warm_modern, scandinavian, separated by ;
-- Quota: bed 6, wardrobe 5, nightstand 5, sofa 10, table 6, rug 6, lighting 6, decor 8, desk_chair 5, prayer_mat 3.
+- Quota: bed 6, wardrobe 5, nightstand 5, sofa 10, table 6, rug 6, lighting 6, decor 8, desk_chair 5, prayer_mat 3, desk 3, tv_unit 3.
 - price_sar is the regular price, number only.
 - room_type: bedroom, majlis or both. seats: number of seats for sofa only, empty for everything else. image_url: URL of the main image.
 - Leave verified as FALSE. I will check each row myself.
@@ -201,7 +203,9 @@ Rules:
 | `rug` | 60 – 400 | 60 – 500 | 0 – 3 |
 | `lighting` | 10 – 80 | 10 – 80 | 20 – 200 |
 | `decor` | 5 – 200 | 1 – 60 | 5 – 200 |
-| `desk_chair` | 40 – 180 | 40 – 90 | 70 – 130 |
+| `desk_chair` | 40 – 80 | 40 – 90 | 70 – 130 |
+| `desk` | 60 – 180 | 40 – 90 | 70 – 80 |
+| `tv_unit` | 80 – 240 | 30 – 60 | 30 – 80 |
 | `prayer_mat` | 60 – 90 | 100 – 130 | 0 – 3 |
 
 أي منتج يفشل في الفحص يرجع لصاحبه يصححه.

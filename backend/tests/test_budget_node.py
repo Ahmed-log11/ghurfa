@@ -136,7 +136,7 @@ def test_no_items():
     room = sample().model_copy(update={"items": []})
     out = budget(initial_state(room))
     assert out["room"] == room
-    assert texts(out) == ["No pieces to price yet."]
+    assert texts(out) == ["No pieces picked yet, nothing to price."]
 
 
 def test_price_mismatch_does_not_stop_the_design():

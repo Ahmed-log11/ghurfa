@@ -25,9 +25,12 @@ Flow (intake comes before taste):
 
 from __future__ import annotations
 
+import functools
 import importlib
 import logging
 import operator
+import os
+from pathlib import Path
 from collections.abc import Callable, Iterator, Mapping
 from typing import Annotated, Any
 
@@ -89,9 +92,13 @@ class RunState(GraphState):
 # ---------------------------------------------------------------------------
 
 
+class NodeNotReady(NotImplementedError):
+    """The node's module or function does not exist yet: skipped, not a failure."""
+
+
 def _not_ready(name: str, reason: str) -> NodeFn:
     def node(state: GraphState) -> dict:
-        raise NotImplementedError(f"{name} is not available: {reason}")
+        raise NodeNotReady(f"{name} is not available: {reason}")
 
     return node
 
@@ -105,7 +112,38 @@ def load_nodes(paths: Mapping[str, str] = NODE_PATHS) -> dict[str, NodeFn]:
             nodes[name] = getattr(importlib.import_module(module), func)
         except Exception as exc:  # missing file, missing function, typo in the path
             nodes[name] = _not_ready(name, repr(exc))
+    llm = stylist_llm()
+    if llm is not None and name_is_real(nodes.get("stylist")):
+        nodes["stylist"] = functools.partial(nodes["stylist"], llm=llm)
     return nodes
+
+
+def name_is_real(fn: NodeFn | None) -> bool:
+    return fn is not None and getattr(fn, "__name__", "") != "node"  # _not_ready() returns `node`
+
+
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
+
+
+def stylist_llm():
+    """The Stylist's LLM for real design runs: Shaden's Claude agent when ANTHROPIC_API_KEY is set
+    (in the environment or the project's .env), else None, so the Stylist uses its code picker.
+    Never raises: a missing package or a bad setup also means None."""
+    try:
+        from dotenv import load_dotenv
+
+        load_dotenv(ENV_FILE, override=False)  # a real environment variable (Docker) wins
+    except ImportError:
+        pass
+    if not os.environ.get("ANTHROPIC_API_KEY"):
+        return None
+    try:
+        from backend.nodes.stylist_agent import ClaudeAgent
+
+        return ClaudeAgent()
+    except Exception:
+        log.exception("Stylist agent could not start; using the code picker")
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -138,10 +176,18 @@ def _guarded(name: str, fn: NodeFn) -> Callable[[RunState], dict]:
         try:
             out = fn(state)
             _check_update(name, before, out)
+        except NodeNotReady as exc:
+            # Not built yet (a teammate's node in progress): say so and carry on.
+            log.warning("%s", exc)
+            return {"events": [step(name, LABELS[name], f"{LABELS[name]} is not ready yet, skipped.")]}
         except Exception:
             log.exception("node %s failed", name)
             return _failed(name)
         update: dict[str, Any] = {"room": out["room"], "events": list(out["events"])}
+        # Graph-state channels from state.py: Solver -> Stylist requests, questions for the user.
+        for key in ("fit_requests", "questions"):
+            if key in out:
+                update[key] = out[key]
         if name == "solver":
             update["solver_runs"] = 1
         return update

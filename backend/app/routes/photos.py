@@ -2,8 +2,139 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
-Writes (Room state): photos, openings, renders
+Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/openings. (POST /rooms/{id}/render comes with the render node.)
+Writes (Room state): photos, openings
 
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
+POST /photos   screen 1: the user uploads one photo per wall (multipart: `images` + one
+               `walls` value per image). Photos are saved, then the room_scout node finds the
+               openings. If it is unsure about a wall, the answer asks for another photo of it,
+               at most 3 times per wall (docs/API.md retry limit).
+PATCH /openings screen 2: the user's corrected list of openings. Every opening in it counts as
+               confirmed, and room_scout never moves a confirmed opening again.
+
+Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped on save.
 """
+
+from __future__ import annotations
+
+import io
+from typing import get_args
+
+from fastapi import APIRouter, Depends, File, Form, UploadFile
+from fastapi.concurrency import run_in_threadpool
+from PIL import Image, ImageOps, UnidentifiedImageError
+from pydantic import BaseModel, Field, ValidationError
+
+from backend.app import store
+from backend.app.errors import ApiError
+from backend.app.routes.auth import current_user
+from backend.graph.state import initial_state
+from backend.nodes import room_scout as scout
+from backend.schemas.api import ErrorResponse, User
+from backend.schemas.room import Opening, Photo, Room, Wall
+
+router = APIRouter(prefix="/rooms/{room_id}", tags=["photos"])
+
+MAX_IMAGES = 8
+MAX_IMAGE_BYTES = 15 * 1024 * 1024
+MAX_SIDE_PX = 2048          # big phone photos are shrunk: faster YOLO, smaller files
+WALLS: tuple[str, ...] = get_args(Wall)
+
+_ERRORS = {401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}}
+
+
+class PhotosResponse(BaseModel):
+    openings: list[Opening]
+    needs_more_photos: bool
+    message: str | None = None
+
+
+class OpeningsUpdate(BaseModel):
+    openings: list[Opening] = Field(max_length=30)
+
+
+def detector_dep():
+    """The YOLO detector, or None until weights exist. Tests override this with a fake."""
+    return scout.default_detector()
+
+
+def _room(room_id: str, user: User) -> Room:
+    """The room, or 404 unless it belongs to the signed-in user."""
+    return store.get_room_for_user(room_id, user.id)
+
+
+def _clean_jpeg(data: bytes, name: str) -> bytes:
+    """Readable image -> upright JPEG without EXIF, longest side <= MAX_SIDE_PX."""
+    try:
+        img = Image.open(io.BytesIO(data))
+        img = ImageOps.exif_transpose(img).convert("RGB")
+    except (UnidentifiedImageError, OSError):
+        raise ApiError(422, "invalid_image", f"{name} is not a readable image") from None
+    img.thumbnail((MAX_SIDE_PX, MAX_SIDE_PX))
+    out = io.BytesIO()
+    img.save(out, format="JPEG", quality=90)   # no exif= argument: metadata is dropped
+    return out.getvalue()
+
+
+def photo_asks(room: Room, walls: list[str]) -> int:
+    """How often we already asked for these walls: extra photos beyond the first one."""
+    return max((sum(p.wall == w for p in room.photos) - 1 for w in walls), default=0)
+
+
+@router.post("/photos", response_model=PhotosResponse, responses=_ERRORS)
+async def upload_photos(
+    room_id: str,
+    images: list[UploadFile] = File(...),
+    walls: list[str] = Form(...),
+    detector=Depends(detector_dep),
+    user: User = Depends(current_user),
+) -> PhotosResponse:
+    room = _room(room_id, user)  # 404 before reading any bytes
+    if len(images) > MAX_IMAGES:
+        raise ApiError(422, "invalid_image", f"Send at most {MAX_IMAGES} photos")
+    if len(walls) != len(images):
+        raise ApiError(422, "invalid_request", "Send one wall (north, east, south, west) per photo")
+    bad = [w for w in walls if w not in WALLS]
+    if bad:
+        raise ApiError(422, "invalid_request", f"Unknown wall {bad[0]!r}: use north, east, south or west")
+
+    # this reads and cleans every photo before saving any, so one bad file saves nothing
+    cleaned: list[bytes] = []
+    for img in images:
+        if not (img.content_type or "").startswith("image/"):
+            raise ApiError(422, "invalid_image", f"{img.filename} is not an image")
+        data = await img.read()
+        if len(data) > MAX_IMAGE_BYTES:
+            raise ApiError(422, "invalid_image", f"{img.filename} is larger than 15 MB")
+        cleaned.append(_clean_jpeg(data, img.filename or "photo"))
+
+    # this saves the files and adds them to the Room state's photos
+    photos = list(room.photos)
+    for data, wall in zip(cleaned, walls):
+        pid = f"ph_{len(photos) + 1}"
+        photo = Photo(id=pid, url=f"/uploads/{room.id}/{pid}.jpg", wall=wall)
+        path = scout.photo_path(photo)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        photos.append(photo)
+    room = store.save_room(room.model_copy(update={"photos": photos}))
+
+    # this runs the room scout node (YOLO is slow, so off the event loop)
+    out = await run_in_threadpool(scout.room_scout, initial_state(room), detector)
+    room = store.save_room(out["room"])
+
+    unsure = scout.unsure_walls(room.openings)
+    message = scout.photo_request(room.openings, photo_asks(room, unsure))
+    asking = message is not None and "add a photo" in message
+    return PhotosResponse(openings=room.openings, needs_more_photos=asking, message=message)
+
+
+@router.patch("/openings", response_model=list[Opening], responses=_ERRORS)
+def update_openings(room_id: str, body: OpeningsUpdate, user: User = Depends(current_user)) -> list[Opening]:
+    room = _room(room_id, user)
+    confirmed = [o.model_copy(update={"confirmed": True}) for o in body.openings]
+    try:
+        saved = store.save_room(room.model_copy(update={"openings": confirmed}))
+    except ValidationError as exc:   # e.g. an opening sticks out past the end of its wall
+        raise ApiError(422, "invalid_request", exc.errors()[0]["msg"]) from None
+    return saved.openings
