@@ -715,5 +715,6 @@ def test_fallback_swaps_a_nightstand_that_clashes_with_the_bed(room, tmp_path, t
 def test_fallback_keeps_a_clashing_piece_when_the_match_costs_too_much(room, tmp_path, tones):
     mock_plus(tmp_path, [row("p_3001", "nightstand", 45, 40, 1200, "japandi")])  # far above 349 x 1.3
     tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05), "p_3001": (0.7, 0.1)})
-    p, _ = fallback_picks(room)
+    no_wood = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": []})})
+    p, _ = fallback_picks(no_wood)   # no liked wood tone, so only the price guard decides
     assert "p_3001" not in ids_of(p, "nightstand")

@@ -21,6 +21,7 @@ pass it as `clip_scores` and `combine()` mixes both. Ties go to the cheaper prod
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -38,6 +39,19 @@ CLIP_WEIGHT = 0.5  # share of the final score from CLIP, once CLIP scores are pa
 # Colour tone (ml/products/embed_catalog.py): wood/furniture pieces should share a tone.
 TONE_CATEGORIES = {"bed", "wardrobe", "nightstand", "desk", "tv_unit", "table"}
 TONE_GAP = 0.3     # tone distance (lightness + warmth) above which a piece clashes with the anchor
+TONE_WEIGHT = 0.25  # share of the score from matching the wood tone the user's materials name
+TONE_SPREAD = 0.4   # lightness difference at which that tone match drops to 0
+
+# Wood tone named in Style DNA materials (Taste reads them from inspiration images, most
+# prominent first). Longer phrases first, so "dark oak" is not read as "oak".
+WOOD_TONES: list[tuple[str, float]] = [
+    ("dark oak", 0.3), ("smoked oak", 0.3), ("dark wood", 0.3), ("white oak", 0.75),
+    ("light oak", 0.75), ("light wood", 0.75), ("natural wood", 0.55),
+    ("walnut", 0.3), ("espresso", 0.25), ("mahogany", 0.3), ("wenge", 0.25), ("ebony", 0.2),
+    ("rosewood", 0.3), ("cherry", 0.4), ("teak", 0.45), ("acacia", 0.5),
+    ("oak", 0.7), ("ash", 0.75), ("birch", 0.78), ("beech", 0.72), ("pine", 0.75), ("maple", 0.75),
+    ("rattan", 0.7), ("bamboo", 0.72), ("whitewash", 0.85), ("bleached", 0.82),
+]
 _UNSET = object()
 _embeddings_override = _UNSET
 
@@ -60,6 +74,25 @@ def catalog_embeddings():
     from ml.products.embed_catalog import load_embeddings
 
     return load_embeddings()
+
+
+def preferred_lightness(dna: StyleDNA | None) -> float | None:
+    """Target wood lightness from the first Style DNA material that names a wood tone."""
+    if dna is None:
+        return None
+    for material in dna.materials:
+        m = material.lower()
+        for phrase, light in WOOD_TONES:
+            if re.search(rf"(?<![a-z]){re.escape(phrase)}(?![a-z])", m):
+                return light
+    return None
+
+
+def tone_fit(tone: tuple[float, float] | None, target: float | None) -> float | None:
+    """1 when the piece's lightness is the target, 0 at TONE_SPREAD away or more."""
+    if tone is None or target is None:
+        return None
+    return round(max(0.0, 1 - abs(tone[0] - target) / TONE_SPREAD), 4)
 
 
 def tone_label(tone: tuple[float, float] | None) -> str | None:
@@ -116,12 +149,14 @@ def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
 
 class ScoreParts(BaseModel):
     taste: float = Field(ge=0, le=1)                  # Style DNA tags
-    clip: float | None = Field(default=None, ge=0, le=1)  # image/text similarity, later
+    clip: float | None = Field(default=None, ge=0, le=1)  # photos vs the user's inspiration
+    tone: float | None = Field(default=None, ge=0, le=1)  # wood tone vs the materials they like
 
-    def combine(self, clip_weight: float = CLIP_WEIGHT) -> float:
-        if self.clip is None:
-            return self.taste
-        return round((1 - clip_weight) * self.taste + clip_weight * self.clip, 4)
+    def combine(self, clip_weight: float = CLIP_WEIGHT, tone_weight: float = TONE_WEIGHT) -> float:
+        score = self.taste if self.clip is None else (1 - clip_weight) * self.taste + clip_weight * self.clip
+        if self.tone is not None:
+            score = (1 - tone_weight) * score + tone_weight * self.tone
+        return round(score, 4)
 
 
 def taste_score(style_tags: tuple[str, ...] | list[str], dna: StyleDNA | None) -> float:
@@ -170,6 +205,7 @@ class ProductInfo(BaseModel):
 class Candidate(ProductInfo):
     taste_score: float
     clip_score: float | None = None
+    tone_score: float | None = None   # how close its wood tone is to the one the user likes
     score: float
 
 
@@ -262,12 +298,15 @@ def match(
 
     if clip_scores is None:
         clip_scores = clip_taste_scores(room.style_dna, [p.product_id for p in kept])
+    target = preferred_lightness(room.style_dna) if category in TONE_CATEGORIES else None
+    emb = catalog_embeddings() if target is not None else None
     ranked: list[Candidate] = []
     for p in kept:
         parts = ScoreParts(taste=taste_score(p.style_tags, room.style_dna),
-                           clip=clip_scores.get(p.product_id))
+                           clip=clip_scores.get(p.product_id),
+                           tone=tone_fit(emb.tone(p.product_id), target) if emb is not None else None)
         ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
-                                clip_score=parts.clip, score=parts.combine()))
+                                clip_score=parts.clip, tone_score=parts.tone, score=parts.combine()))
     ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
 
     if room.style_dna is None or not room.style_dna.styles:

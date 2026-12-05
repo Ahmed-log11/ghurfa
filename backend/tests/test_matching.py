@@ -493,3 +493,47 @@ def test_score_set_flags_furniture_that_clashes_with_the_bed(tmp_path, embedding
 def test_score_set_without_embeddings_has_no_tone_info(room):
     s = score_set(["p_0001", "p_0002"], room.style_dna)
     assert s.tone_anchor is None and s.tone_outliers == []
+
+
+@pytest.mark.parametrize("materials, target", [
+    (["light oak", "linen"], 0.75), (["linen", "walnut wood"], 0.3), (["dark oak"], 0.3),
+    (["oak"], 0.7), (["velvet", "ash wood"], 0.75), (["brass", "linen"], None),
+    (["cashmere"], None),            # "ash" inside another word does not count
+    (["walnut", "light oak"], 0.3),  # the first (most prominent) wood wins
+    ([], None),
+])
+def test_wood_tone_from_materials(materials, target):
+    from backend.schemas.room import StyleDNA
+
+    assert matching.preferred_lightness(StyleDNA(materials=materials)) == target
+
+
+def test_tone_fit():
+    assert matching.tone_fit((0.3, 0.1), 0.3) == 1.0
+    assert matching.tone_fit((0.5, 0.1), 0.3) == 0.5
+    assert matching.tone_fit((0.9, 0.1), 0.3) == 0.0
+    assert matching.tone_fit(None, 0.3) is None and matching.tone_fit((0.3, 0.1), None) is None
+
+
+def test_liked_wood_tone_ranks_furniture_higher(room, tmp_path, embeddings):
+    write_catalog(tmp_path, [row("p_0001", "nightstand", 45, 40, 199),     # cheaper, light
+                             row("p_0002", "nightstand", 45, 40, 299),     # dark walnut-like
+                             row("p_0003", "rug", 200, 300, 500, h=1),
+                             row("p_0004", "rug", 200, 300, 600, h=1)])
+    embeddings({p: [1.0, 0.0] for p in ("p_0001", "p_0002", "p_0003", "p_0004")},
+               {"p_0001": (0.85, 0.05), "p_0002": (0.28, 0.12), "p_0003": (0.85, 0.0), "p_0004": (0.28, 0.1)})
+    walnut = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": ["walnut", "linen"]})})
+    res = match(walnut, "nightstand")
+    assert ids(res) == ["p_0002", "p_0001"] and res.candidates[0].tone_score == 0.95  # 0.28 vs 0.3
+    oak = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": ["light oak"]})})
+    assert ids(match(oak, "nightstand")) == ["p_0001", "p_0002"]
+    rugs = match(walnut, "rug")                                   # rugs are not wood: no tone score
+    assert ids(rugs) == ["p_0003", "p_0004"] and all(c.tone_score is None for c in rugs.candidates)
+
+
+def test_score_parts_combine():
+    from backend.tools.matching import ScoreParts
+
+    assert ScoreParts(taste=0.8).combine() == 0.8
+    assert ScoreParts(taste=0.8, clip=0.4).combine() == 0.6
+    assert ScoreParts(taste=0.8, clip=0.4, tone=1.0).combine() == round(0.75 * 0.6 + 0.25, 4)
