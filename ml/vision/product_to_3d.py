@@ -221,6 +221,60 @@ def product_photo(row: dict) -> Path:
     return local
 
 
+def make_trellis(row: dict) -> bool:
+    """Try a real 3D model with TRELLIS.2 (about $0.25). True if <pid>.glb is now a real model.
+
+    The new model is written next to the old file first, so a failed try never breaks a box we already have.
+    """
+    pid = row["product_id"]
+    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
+    final, trial = MODELS_DIR / f"{pid}.glb", MODELS_DIR / f"{pid}_trial.glb"
+    try:
+        photos = chosen_photos(pid)              # best photos, picked by Gemini (or by you)
+        raw_path = MODELS_DIR / f"{pid}_raw.glb"
+        try:
+            raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
+        except httpx.HTTPStatusError:           # fal refused the local photo: use the store's link
+            raw = generate_glb(row["image_url"], raw_path)
+        stretch = scale_to_catalog(raw, trial, w, d, h)
+        if stretch > MAX_STRETCH:
+            print(f"{pid}: stretch {stretch:.0%}, keeping the box")
+            return False
+        trial.replace(final)
+        (MODELS_DIR / f"{pid}.box").unlink(missing_ok=True)
+        return True
+    except Exception as exc:                  # no key, no credit, fal down, bad image...
+        print(f"{pid}: TRELLIS failed ({exc}), keeping the box")
+        return False
+    finally:
+        trial.unlink(missing_ok=True)
+
+
+def make_box(row: dict, trellis_tried: bool = False) -> Path:
+    """The free stand-in box, from the straight front photo. The .box marker says "this is only a box";
+    it says "tried" when TRELLIS already failed for this product, so we never pay for it again."""
+    pid = row["product_id"]
+    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
+    final = MODELS_DIR / f"{pid}.glb"
+    photos = chosen_photos(pid)
+    fallback_box(photos["box"] if photos else product_photo(row), final, w, d, h)
+    (MODELS_DIR / f"{pid}.box").write_text("tried" if trellis_tried else "")
+    return final
+
+
+def model_kind(pid: str) -> str | None:
+    """"trellis", "box", or None if there is no 3D file yet."""
+    if not (MODELS_DIR / f"{pid}.glb").exists():
+        return None
+    return "box" if (MODELS_DIR / f"{pid}.box").exists() else "trellis"
+
+
+def worth_trying_trellis(pid: str) -> bool:
+    """True if a real model could still be made: no file yet, or a box for which TRELLIS was never tried."""
+    marker = MODELS_DIR / f"{pid}.box"
+    return model_kind(pid) is None or (marker.exists() and marker.read_text() != "tried")
+
+
 def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
     """3D file for one catalog row -> (path, kind). kind is "trellis" (real 3D model) or "box" (stand-in).
 
@@ -229,36 +283,27 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
     3. TRELLIS failed, or the shape came out wrong (stretch > 15%) -> fallback box.
     """
     pid = row["product_id"]
-    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
     final = MODELS_DIR / f"{pid}.glb"
-    box_marker = MODELS_DIR / f"{pid}.box"        # empty file: "this .glb is only a box"
 
     # 1. this reuses a model made before, so we never pay twice for the same product
-    if final.exists():
-        return final, "box" if box_marker.exists() else "trellis"
+    kind = model_kind(pid)
+    if kind:
+        return final, kind
 
     # 2. this asks TRELLIS for a real model
-    if use_trellis:
-        try:
-            photos = chosen_photos(pid)          # best photos, picked by Gemini (or by you)
-            raw_path = MODELS_DIR / f"{pid}_raw.glb"
-            try:
-                raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
-            except httpx.HTTPStatusError:       # fal refused the local photo: use the store's link
-                raw = generate_glb(row["image_url"], raw_path)
-            stretch = scale_to_catalog(raw, final, w, d, h)
-            if stretch <= MAX_STRETCH:
-                box_marker.unlink(missing_ok=True)
-                return final, "trellis"
-            print(f"{pid}: stretch {stretch:.0%}, using a box instead")
-        except Exception as exc:              # no key, no credit, fal down, bad image...
-            print(f"{pid}: TRELLIS failed ({exc}), using a box instead")
+    if use_trellis and make_trellis(row):
+        return final, "trellis"
 
-    # 3. this makes the fallback box, from the straight front photo
-    photos = chosen_photos(pid)
-    fallback_box(photos["box"] if photos else product_photo(row), final, w, d, h)
-    box_marker.touch()
-    return final, "box"
+    # 3. this makes the fallback box
+    return make_box(row, trellis_tried=use_trellis), "box"
+
+
+def upgrade_to_trellis(row: dict) -> str:
+    """Turn a box (or nothing) into a real model if we never tried before. Returns the kind afterwards."""
+    pid = row["product_id"]
+    if worth_trying_trellis(pid) and not make_trellis(row):
+        make_box(row, trellis_tried=True)
+    return model_kind(pid) or "box"
 
 
 def load_catalog() -> dict[str, dict]:

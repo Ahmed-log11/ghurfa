@@ -16,7 +16,7 @@ from __future__ import annotations
 from fastapi import FastAPI
 
 from backend.app.errors import register_error_handlers
-from backend.app.routes import assist, auth, photos, rooms, taste
+from backend.app.routes import assist, auth, models3d, photos, rooms, taste
 
 app = FastAPI(title="Ghurfa API", version="0.1.0")
 register_error_handlers(app)
@@ -26,6 +26,7 @@ app.include_router(auth.router, prefix=API_PREFIX)
 app.include_router(rooms.router, prefix=API_PREFIX)
 app.include_router(taste.router, prefix=API_PREFIX)
 app.include_router(photos.router, prefix=API_PREFIX)
+app.include_router(models3d.router, prefix=API_PREFIX)
 app.include_router(assist.router, prefix=API_PREFIX)
 
 

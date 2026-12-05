@@ -10,3 +10,4 @@ psycopg[binary]>=3.1
 pillow>=10
 pytest>=8
 httpx>=0.27
+trimesh>=4.0            # product 3D models (ml/vision/product_to_3d.py, /products/{id}/model)
