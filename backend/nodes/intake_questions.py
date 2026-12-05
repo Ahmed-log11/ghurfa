@@ -14,6 +14,9 @@ Answers come in two ways, and both end up in the same Intake:
 - free text: what the user typed or said in the assistant, read with simple keyword
   rules (Arabic and English). No LLM: nothing here can invent a number.
 Taps win over free text. The raw text is kept in intake.notes as data, never as instructions.
+
+style_lead is the answer to the Stylist's question when the Style DNA mixes clashing styles
+(GraphState.questions, answer_field "intake.style_lead"): the style that leads the room.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from dataclasses import dataclass
 
 from pydantic import BaseModel, Field
 
-from backend.schemas.room import Intake
+from backend.schemas.room import Intake, StyleTag
 
 BUDGET_MIN, BUDGET_MAX, BUDGET_STEP = 1000, 60000, 500  # budget slider (the screen starts at 3,000 for now)
 NOTES_MAX = 500
@@ -75,6 +78,7 @@ class IntakeAnswers(BaseModel):
     budget: float | None = Field(default=None, ge=BUDGET_MIN, le=BUDGET_MAX)
     priorities: list[int | str] = Field(default_factory=list)
     text: str | None = Field(default=None, max_length=2000)      # free text from the assistant
+    style_lead: StyleTag | None = None   # the Stylist's question: which style leads the room
 
 
 def questions(lang: str = "ar") -> list[dict]:
@@ -187,6 +191,8 @@ def to_intake(answers: IntakeAnswers | dict, current: Intake | None = None) -> I
         base["priorities"] = prios
     if budget is not None:
         base["budget_sar"] = float(budget)
+    if a.style_lead is not None:
+        base["style_lead"] = a.style_lead
     if a.text and a.text.strip():
         base["notes"] = " ".join(a.text.split())[:NOTES_MAX]
     return Intake.model_validate(base)
