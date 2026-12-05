@@ -10,7 +10,7 @@ what to save, and nothing in the design changes before the user confirms.
 
     get_room          the room as it is now: size, openings, pieces, rules, intake
     search_catalog    real products for a category, filtered by price, size and style
-                      (TEMPORARY: see _search)
+                      (Shaden's matching: backend/tools/matching.py)
     save_answers      intake answers the user gave in words (who, budget, priorities)
     propose_changes   1-3 changes, solved together by the Solver, held for the user's yes
     answer_pending    the user's yes / no to the change that is waiting
@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from backend.graph.guardrails import ProposedChange
 from backend.nodes.intake_questions import IntakeAnswers, missing, to_intake
 from backend.schemas.room import Intake, Room
-from backend.tools.edits import KINDS, WALLS, EditRequest, Proposal, load_catalog, propose_request
+from backend.tools.edits import KINDS, WALLS, EditRequest, Proposal, _ranked, load_catalog, propose_request
 from backend.tools.solver.rules import check
 
 CATEGORIES = ["bed", "wardrobe", "nightstand", "sofa", "table", "rug", "lighting", "decor",
@@ -223,19 +223,13 @@ def _get_room(t: Turn, _: GetRoomIn) -> dict:
 
 
 def _search(t: Turn, a: SearchIn) -> dict:
-    """TEMPORARY stand-in for Person 3's product matching (backend/tools/matching.py, still a
-    stub in main): a plain catalog filter, ordered by the room's style then price. When their
-    ranked shortlist exists, return it here instead; the tool's name and input stay the same,
-    so the agent and its prompt do not change."""
-    dna = t.room.style_dna
-    liked = set(a.style and [a.style] or (sorted(dna.styles, key=lambda s: -dna.styles[s])[:2] if dna else []))
-    rows = [p for p in t.products() if p["category"] == a.category and p["room_type"] in (t.room.room.type, "both")
-            and (a.max_price_sar is None or p["price_sar"] <= a.max_price_sar)
-            and (a.min_price_sar is None or p["price_sar"] >= a.min_price_sar)
+    """Shaden's matching (backend/tools/matching.py: room type, fits the room, under the price,
+    ranked by the room's style then price), then the agent's other filters."""
+    rows = [p for p in _ranked(t.products(), t.room, a.category, max_price_sar=a.max_price_sar)
+            if (a.min_price_sar is None or p["price_sar"] >= a.min_price_sar)
             and (a.max_width_cm is None or p["w_cm"] <= a.max_width_cm)
             and (a.max_depth_cm is None or p["d_cm"] <= a.max_depth_cm)
             and (a.style is None or a.style in p["style_tags"])]
-    rows.sort(key=lambda p: (-len(liked & set(p["style_tags"])), p["price_sar"]))
     return {"found": len(rows), "products": [
         {"product_id": p["product_id"], "name": p["name"], "w_cm": p["w_cm"], "d_cm": p["d_cm"],
          "h_cm": p["h_cm"], "price_sar": p["price_sar"], "style_tags": p["style_tags"]}

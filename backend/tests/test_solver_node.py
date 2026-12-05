@@ -126,3 +126,55 @@ def test_fit_requests_go_to_the_stylist(room):
     assert solver({**initial_state(_unplaced(room)), "fit_requests": [reqs[0]]})["fit_requests"] == []
     # a graph state without the key gets none back
     assert solver(initial_state(_unplaced(room))).get("fit_requests", []) == []
+
+
+def test_the_same_pieces_again_are_not_searched_or_asked_again(room, monkeypatch):
+    """The Stylist found nothing smaller: the graph comes back with the same pieces. The Solver
+    reuses its layout, the Coordinator says once that it is kept, and nothing is repeated."""
+    from backend.nodes import solver as node
+
+    small = make_room(220, 300, [item("wardrobe", 200, 60, 200, pid="p_9001", price=1800),
+                                 item("bed", 168, 212, 105, pid="p_9002", price=3299)], [door("east", 100)])
+    data = room.model_dump(by_alias=True)
+    data["room"].update(small["room"])
+    data.update(openings=small["openings"], items=small["items"], checks=None)
+    tight = Room.model_validate(data)
+    node._cache.clear()
+    runs = []
+    real = node._best_layout
+    monkeypatch.setattr(node, "_best_layout", lambda r: runs.append(1) or real(r))
+
+    state = {**initial_state(tight), "fit_requests": []}
+    first = solver(state)
+    asked = [e.text for e in first["events"] if e.label == "Coordinator"]
+    # the Stylist answered "nothing smaller": same pieces, already placed
+    state = {**state, "room": first["room"], "events": first["events"], "fit_requests": []}
+    second = solver(state)
+    state = {**state, "room": second["room"], "events": state["events"] + second["events"]}
+    third = solver(state)
+
+    assert len(runs) == 1                                         # searched once, not three times
+    assert [e.text for e in second["events"]] == [node.KEPT]      # said once...
+    assert [e.text for e in third["events"]] == [node.SAME]       # ...then not again
+    assert not any(t in asked for e in second["events"] + third["events"] for t in [e.text])
+    assert second["fit_requests"] == third["fit_requests"] == first["fit_requests"]
+    assert second["room"].items == first["room"].items and second["room"].checks == first["room"].checks
+
+
+def test_new_pieces_are_searched_again(room, monkeypatch):
+    """A swap by the Stylist (a new piece, unplaced) is a new layout to search."""
+    from backend.nodes import solver as node
+
+    node._cache.clear()
+    runs = []
+    real = node._best_layout
+    monkeypatch.setattr(node, "_best_layout", lambda r: runs.append(1) or real(r))
+    state = initial_state(_unplaced(room))
+    first = solver(state)
+    items = list(first["room"].items)
+    lamp = next(k for k, i in enumerate(items) if i.category == "lighting")
+    items[lamp] = items[lamp].model_copy(update={"product_id": "p_0999", "x_cm": None, "y_cm": None,
+                                                 "rotation_deg": None})
+    swapped = first["room"].model_copy(update={"items": items, "checks": None})
+    solver({**state, "room": swapped, "events": first["events"]})
+    assert len(runs) == 2
