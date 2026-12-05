@@ -399,3 +399,97 @@ def test_bad_input_goes_back_to_the_llm_as_text(room):
     with room_context(room):
         msg = lc.invoke({"product_id": "p_9999"})
     assert isinstance(msg, str) and "unknown" in msg.lower()
+
+
+# ---------------------------------------------------------------------------
+# CLIP: taste vector and colour tone (fake embeddings; the real file is for the real catalog)
+# ---------------------------------------------------------------------------
+
+from ml.products.embed_catalog import CatalogEmbeddings  # noqa: E402
+
+
+def fake_embeddings(vectors: dict, tones: dict | None = None) -> CatalogEmbeddings:
+    ids = sorted(vectors)
+    tones = tones or {}
+    return CatalogEmbeddings(model_id="fake", dims=2, ids=ids, image=[vectors[i] for i in ids],
+                             text=[vectors[i] for i in ids], n_images=[1] * len(ids),
+                             fingerprints=["x"] * len(ids), tones=[tones.get(i) for i in ids])
+
+
+@pytest.fixture
+def embeddings():
+    def use(vectors, tones=None):
+        matching.use_embeddings(fake_embeddings(vectors, tones))
+    yield use
+    matching.use_embeddings()
+
+
+@pytest.fixture
+def taste_vector(monkeypatch):
+    def set_(vec):
+        monkeypatch.setattr(matching, "_taste_vector", lambda dna: vec)
+    return set_
+
+
+def test_real_embeddings_only_for_the_real_catalog():
+    from backend.tools.catalog import DEFAULT_CATALOG
+
+    assert matching.catalog_embeddings() is None          # tests run on the mock catalog
+    use_catalog(DEFAULT_CATALOG)
+    try:
+        emb = matching.catalog_embeddings()
+        assert emb is None or "p_2001" in emb             # built file, if present, is the real one
+    finally:
+        use_catalog(MOCK_CATALOG)
+
+
+def test_clip_reorders_candidates_with_equal_tags(room, tmp_path, embeddings, taste_vector):
+    write_catalog(tmp_path, [row("p_0001", "nightstand", 45, 40, 199),
+                             row("p_0002", "nightstand", 45, 40, 299)])
+    assert ids(match(room, "nightstand")) == ["p_0001", "p_0002"]        # tie: cheaper first
+    embeddings({"p_0001": [1.0, 0.0], "p_0002": [0.6, 0.8]})
+    taste_vector([0.6, 0.8])                                             # the user likes p_0002's look
+    res = match(room, "nightstand")
+    assert ids(res) == ["p_0002", "p_0001"]
+    assert [c.clip_score for c in res.candidates] == [1.0, 0.0]          # scaled within the list
+    assert res.candidates[0].score == round(0.5 * res.candidates[0].taste_score + 0.5, 4)
+
+
+def test_no_taste_vector_keeps_tag_ranking(room, tmp_path, embeddings, taste_vector):
+    write_catalog(tmp_path, [row("p_0001", "nightstand", 45, 40, 199),
+                             row("p_0002", "nightstand", 45, 40, 299)])
+    embeddings({"p_0001": [1.0, 0.0], "p_0002": [0.6, 0.8]})
+    taste_vector(None)                       # no inspiration images, or the server restarted
+    res = match(room, "nightstand")
+    assert ids(res) == ["p_0001", "p_0002"] and all(c.clip_score is None for c in res.candidates)
+
+
+@pytest.mark.parametrize("light, label", [(0.2, "dark"), (0.39, "dark"), (0.4, "medium"),
+                                          (0.69, "medium"), (0.7, "light"), (0.95, "light")])
+def test_tone_label(light, label):
+    assert matching.tone_label((light, 0.1)) == label
+    assert matching.tone_label(None) is None
+
+
+def test_products_carry_their_tone(room, tmp_path, embeddings):
+    write_catalog(tmp_path, [row("p_0001", "nightstand", 45, 40, 199)])
+    embeddings({"p_0001": [1.0, 0.0]}, {"p_0001": (0.25, 0.1)})
+    assert match(room, "nightstand").candidates[0].tone == "dark"
+
+
+def test_score_set_flags_furniture_that_clashes_with_the_bed(tmp_path, embeddings):
+    write_catalog(tmp_path, [row("p_0001", "bed", 160, 200, 2000), row("p_0002", "wardrobe", 120, 58, 900),
+                             row("p_0003", "nightstand", 45, 40, 300), row("p_0004", "rug", 200, 300, 500)])
+    v = [1.0, 0.0]
+    embeddings({p: v for p in ("p_0001", "p_0002", "p_0003", "p_0004")},
+               {"p_0001": (0.75, 0.10),    # light bed: the anchor
+                "p_0002": (0.70, 0.15),    # light wardrobe: fine
+                "p_0003": (0.25, 0.05),    # dark nightstand: clashes
+                "p_0004": (0.10, 0.00)})   # dark rug: not furniture, not checked
+    s = score_set(["p_0001", "p_0002", "p_0003", "p_0003", "p_0004"], None)
+    assert s.tone_anchor == "p_0001" and s.tone_outliers == ["p_0003"]
+
+
+def test_score_set_without_embeddings_has_no_tone_info(room):
+    s = score_set(["p_0001", "p_0002"], room.style_dna)
+    assert s.tone_anchor is None and s.tone_outliers == []

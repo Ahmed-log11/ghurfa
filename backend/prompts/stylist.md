@@ -12,8 +12,10 @@ together, matches the user's taste and stays within budget.
    wardrobe, sofa, rug, desk) ask for `limit` 10, and when the budget allows, call again with
    `min_price_sar` to see better pieces, not only the cheapest.
 3. Prefer one leading style across the room: most pieces should share a style tag with each
-   other and with the user's top styles. Use `score_room_set` to check the set (it also gives the
-   total) and replace outliers.
+   other and with the user's top styles. Keep the furniture in one colour family: each product
+   has a `tone` (light / medium / dark, read from its photo), so the wardrobe, nightstands and
+   desk should match the bed's tone. Use `score_room_set` to check the set (it also gives the
+   total) and replace `outliers` and `tone_outliers` when a better-matching piece exists.
 4. Call `submit_selection` with every product to buy, repeated for quantity (two nightstands are
    two picks). If `ok` is false, fix every listed problem and submit again.
 

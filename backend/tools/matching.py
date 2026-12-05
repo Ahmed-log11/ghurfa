@@ -35,6 +35,67 @@ from backend.tools.solver.stylist_api import product_fits, size_limits
 
 CLIP_WEIGHT = 0.5  # share of the final score from CLIP, once CLIP scores are passed in
 
+# Colour tone (ml/products/embed_catalog.py): wood/furniture pieces should share a tone.
+TONE_CATEGORIES = {"bed", "wardrobe", "nightstand", "desk", "tv_unit", "table"}
+TONE_GAP = 0.3     # tone distance (lightness + warmth) above which a piece clashes with the anchor
+_UNSET = object()
+_embeddings_override = _UNSET
+
+
+def use_embeddings(emb=_UNSET) -> None:
+    """Tests: force a CatalogEmbeddings (or None for none); no argument goes back to auto."""
+    global _embeddings_override
+    _embeddings_override = emb
+
+
+def catalog_embeddings():
+    """CLIP vectors and tones for the real catalog (data/catalog/clip_embeddings.*), or None.
+    Only for the catalog they were built from: mock or test catalogs reuse ids like p_3001."""
+    if _embeddings_override is not _UNSET:
+        return _embeddings_override
+    from backend.tools.catalog import DEFAULT_CATALOG, catalog_path
+
+    if catalog_path().resolve() != DEFAULT_CATALOG.resolve():
+        return None
+    from ml.products.embed_catalog import load_embeddings
+
+    return load_embeddings()
+
+
+def tone_label(tone: tuple[float, float] | None) -> str | None:
+    if tone is None:
+        return None
+    light = tone[0]
+    return "light" if light >= 0.7 else "dark" if light < 0.4 else "medium"
+
+
+def tone_distance(a: tuple[float, float], b: tuple[float, float]) -> float:
+    return ((a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2) ** 0.5
+
+
+def _taste_vector(dna: StyleDNA | None) -> list[float] | None:
+    """The user's CLIP taste vector (mean of their inspiration images), if Taste has one."""
+    if dna is None or not dna.embedding_id:
+        return None
+    from backend.tools.taste import get_taste_embedding
+
+    return get_taste_embedding(dna.embedding_id)
+
+
+def clip_taste_scores(dna: StyleDNA | None, product_ids: list[str]) -> dict[str, float]:
+    """0..1 per product: how close its photos are to the user's inspiration images, scaled
+    within these products (CLIP rates same-category photos alike; the order is what counts)."""
+    emb = catalog_embeddings()
+    vec = _taste_vector(dna)
+    if emb is None or vec is None:
+        return {}
+    sims = {pid: sum(x * y for x, y in zip(vec, emb.image_vector(pid)))
+            for pid in product_ids if pid in emb}
+    if not sims:
+        return {}
+    lo, hi = min(sims.values()), max(sims.values())
+    return {pid: round((v - lo) / (hi - lo), 4) if hi > lo else 1.0 for pid, v in sims.items()}
+
 # Filters in the order they run. Each dropped product is counted under the first one it fails.
 FILTERS = ("room_type", "fits", "price", "seats", "excluded", "unverified")
 
@@ -92,14 +153,17 @@ class ProductInfo(BaseModel):
     verified: bool
     url: str
     image_file: str
+    tone: str | None = None   # light / medium / dark, from the product photo (None: unknown)
 
     @classmethod
     def of(cls, p: Product) -> ProductInfo:
+        emb = catalog_embeddings()
         return cls(
             product_id=p.product_id, name=p.name, category=p.category, store=p.store,
             w_cm=p.width_cm, d_cm=p.depth_cm, h_cm=p.height_cm, price_sar=p.price_sar,
             style_tags=list(p.style_tags), room_type=p.room_type, seats=p.seats,
             verified=p.verified, url=p.url, image_file=p.image_file,
+            tone=tone_label(emb.tone(p.product_id)) if emb is not None else None,
         )
 
 
@@ -135,6 +199,8 @@ class RoomSetScore(BaseModel):
     outliers: list[str]                           # product ids without main_style
     avg_taste_score: float = Field(ge=0, le=1)
     total_sar: float = Field(ge=0)
+    tone_anchor: str | None = None                # the piece the others' tone is compared with
+    tone_outliers: list[str] = Field(default_factory=list)  # furniture whose tone clashes with it
 
 
 # ---------------------------------------------------------------------------
@@ -194,7 +260,8 @@ def match(
         else:
             kept.append(p)
 
-    clip_scores = clip_scores or {}
+    if clip_scores is None:
+        clip_scores = clip_taste_scores(room.style_dna, [p.product_id for p in kept])
     ranked: list[Candidate] = []
     for p in kept:
         parts = ScoreParts(taste=taste_score(p.style_tags, room.style_dna),
@@ -215,6 +282,22 @@ def product_info(product_id: str, catalog: Catalog | None = None) -> ProductInfo
     return ProductInfo.of((catalog or get_catalog()).get(product_id))
 
 
+def tone_check(products: list[Product]) -> tuple[str | None, list[str]]:
+    """Anchor piece (the bed, else the biggest furniture piece with a known tone) and the
+    furniture pieces whose tone is more than TONE_GAP away from it."""
+    emb = catalog_embeddings()
+    if emb is None:
+        return None, []
+    pieces = [p for p in products if p.category in TONE_CATEGORIES and emb.tone(p.product_id)]
+    if not pieces:
+        return None, []
+    anchor = min(pieces, key=lambda p: (p.category != "bed", -p.width_cm * p.depth_cm, p.product_id))
+    base = emb.tone(anchor.product_id)
+    outliers = [p.product_id for p in pieces
+                if p.product_id != anchor.product_id and tone_distance(emb.tone(p.product_id), base) > TONE_GAP]
+    return anchor.product_id, list(dict.fromkeys(outliers))
+
+
 def score_set(
     product_ids: list[str], dna: StyleDNA | None, catalog: Catalog | None = None
 ) -> RoomSetScore:
@@ -229,6 +312,7 @@ def score_set(
     # Most items first; a tie goes to the style the user likes more, then by name.
     main = min(counts, key=lambda t: (-counts[t], -weights.get(t, 0.0), t))
     tastes = [taste_score(p.style_tags, dna) for p in products]
+    anchor, tone_outliers = tone_check(products)
     return RoomSetScore(
         item_count=len(products),
         main_style=main,
@@ -237,6 +321,8 @@ def score_set(
         outliers=list(dict.fromkeys(p.product_id for p in products if main not in p.style_tags)),
         avg_taste_score=round(sum(tastes) / len(tastes), 4),
         total_sar=round(sum(p.price_sar for p in products), 2),
+        tone_anchor=anchor,
+        tone_outliers=tone_outliers,
     )
 
 
@@ -364,7 +450,9 @@ def get_product(args: GetProductIn) -> ProductInfo:
     name="score_room_set",
     description=(
         "How well a set of products goes together in the current room: main style, share of "
-        "items carrying it, outliers (ids without it), average taste score and total price in SAR. "
+        "items carrying it, outliers (ids without it), average taste score and total price in SAR, "
+        "and tone_outliers: furniture whose colour tone (light/medium/dark wood or finish, from "
+        "the photos) clashes with tone_anchor (usually the bed). "
         "List a product twice if it is used twice."
     ),
     input=ScoreRoomSetIn,

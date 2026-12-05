@@ -21,7 +21,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
 from backend.tools.catalog import Catalog, Product, get_catalog
 from backend.tools.matching import (
-    current_room, match, rug_too_small, score_set, taste_score, to_item,
+    TONE_GAP, catalog_embeddings, current_room, match, rug_too_small, score_set, taste_score,
+    to_item, tone_check, tone_distance,
 )
 from backend.tools.registry import ToolInputError, tool
 from backend.tools.solver.stylist_api import product_fits, size_limits, try_product
@@ -138,6 +139,7 @@ class SelectionCheck(BaseModel):
     main_style: str | None
     main_style_share: float
     outliers: list[str]
+    tone_outliers: list[str] = Field(default_factory=list)
 
 
 _NUMBER = re.compile(r"\d+(?:\.\d+)?")
@@ -206,10 +208,13 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
     s = score_set([p.product_id for p in known], room.style_dna, catalog) if known else None
     if s and s.main_style_share < 0.5:
         warnings.append(f"only {s.main_style_share:.0%} of items carry the main style {s.main_style}")
+    if s and s.tone_outliers:  # a warning: the photo-based tone is a hint, not a hard rule
+        warnings.append(f"colour tone of {', '.join(s.tone_outliers)} clashes with {s.tone_anchor}")
     return SelectionCheck(
         ok=not problems, problems=problems, warnings=warnings, total_sar=total,
         limit_sar=plan.budget_sar, main_style=s.main_style if s else None,
         main_style_share=s.main_style_share if s else 0.0, outliers=s.outliers if s else [],
+        tone_outliers=s.tone_outliers if s else [],
     )
 
 
@@ -308,6 +313,22 @@ def fallback_picks(room: Room, catalog: Catalog | None = None) -> tuple[list[Pic
                 alt = next((q for q in pools.get(p.category, []) if main in q.style_tags), None)
                 if alt:
                     chosen = [alt if (x.product_id == p.product_id) else x for x in chosen]
+
+    # Tone: furniture that clashes with the anchor (usually the bed) -> the best-ranked
+    # same-category piece whose tone is close, at no more than 30% above the current price.
+    if chosen:
+        emb = catalog_embeddings()
+        anchor_id, clashing = tone_check(chosen)
+        if emb is not None and clashing:
+            base = emb.tone(anchor_id)
+            for pid in clashing:
+                cur = catalog.get(pid)
+                alt = next((q for q in pools.get(cur.category, []) if q.product_id != pid
+                            and emb.tone(q.product_id)
+                            and tone_distance(emb.tone(q.product_id), base) <= TONE_GAP
+                            and q.price_sar <= cur.price_sar * 1.3), None)
+                if alt:
+                    chosen = [alt if x.product_id == pid else x for x in chosen]
 
     # Budget: cheapest loss of taste per riyal saved, until within budget.
     limit = plan.budget_sar

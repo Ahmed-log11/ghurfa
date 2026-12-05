@@ -676,3 +676,44 @@ def test_retry_with_nothing_smaller_keeps_the_set(room):
     out = stylist(retry_state(broken(keep, "walkway_min_60")))
     assert out["room"] == broken(keep, "walkway_min_60")
     assert texts(out)[-1] == "Nothing smaller left in the catalog; keeping these pieces."
+
+
+# ---------------------------------------------------------------------------
+# Colour tone (fake CLIP embeddings)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def tones():
+    from backend.tools import matching
+    from ml.products.embed_catalog import CatalogEmbeddings
+
+    def use(by_id):
+        ids = sorted(by_id)
+        matching.use_embeddings(CatalogEmbeddings(
+            model_id="fake", dims=2, ids=ids, image=[[1.0, 0.0]] * len(ids), text=[[1.0, 0.0]] * len(ids),
+            n_images=[1] * len(ids), fingerprints=["x"] * len(ids), tones=[by_id[i] for i in ids]))
+    yield use
+    matching.use_embeddings()
+
+
+def test_tone_clash_is_a_warning_not_a_rejection(room, tones):
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05)})
+    check = check_selection(room, picks(GOOD))
+    assert check.ok and check.tone_outliers == ["p_0003"]
+    assert any("colour tone of p_0003 clashes with p_0001" in w for w in check.warnings)
+
+
+def test_fallback_swaps_a_nightstand_that_clashes_with_the_bed(room, tmp_path, tones):
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 45, 40, 349, "japandi")])   # light twin of p_0003
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05), "p_3001": (0.7, 0.1)})
+    p, _ = fallback_picks(room)
+    assert ids_of(p, "nightstand") == ["p_3001", "p_3001"]
+    assert check_selection(room, p).tone_outliers == []
+
+
+def test_fallback_keeps_a_clashing_piece_when_the_match_costs_too_much(room, tmp_path, tones):
+    mock_plus(tmp_path, [row("p_3001", "nightstand", 45, 40, 1200, "japandi")])  # far above 349 x 1.3
+    tones({"p_0001": (0.75, 0.1), "p_0002": (0.72, 0.1), "p_0003": (0.2, 0.05), "p_3001": (0.7, 0.1)})
+    p, _ = fallback_picks(room)
+    assert "p_3001" not in ids_of(p, "nightstand")
