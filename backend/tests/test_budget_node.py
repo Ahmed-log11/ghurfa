@@ -81,9 +81,8 @@ def test_within_budget_writes_total_and_does_not_call_the_solver(solver_calls):
     out = budget(initial_state(sample(budget_sar=15000)))
     b = out["room"].budget
     assert (b.total_sar, b.limit_sar) == (TOTAL, 15000)
-    assert solver_calls == []
-    assert all(s["fit"] == "smaller" for s in b.suggestions)
-    assert "Total 7,244 SAR of 15,000 SAR: 7,756 SAR left." in texts(out)
+    assert solver_calls == [] and b.suggestions == []
+    assert texts(out) == ["Total 7,244 SAR of 15,000 SAR: 7,756 SAR left."]
     assert all(e.node == NODE for e in out["events"])
 
 
@@ -107,14 +106,27 @@ def test_over_budget_checks_bigger_swaps_with_the_solver(solver_calls, tmp_path)
     assert texts(out)[1].startswith("Found 2 cheaper same-style swaps, saving up to ")
 
 
-def test_within_budget_offers_only_smaller_swaps(solver_calls, tmp_path):
-    mock_plus(tmp_path, [
-        row("p_3001", "nightstand", 40, 35, 199, "japandi"),
-        row("p_3002", "wardrobe", 130, 60, 999, "minimal", h=200),
-    ])
+SWAPS = [row("p_3001", "nightstand", 40, 35, 199, "japandi"),          # smaller: no Solver
+         row("p_3002", "wardrobe", 130, 60, 999, "minimal", h=200)]      # bigger: Solver
+
+
+def test_well_within_budget_suggests_no_swaps(solver_calls, tmp_path):
+    mock_plus(tmp_path, SWAPS)
     out = budget(initial_state(sample(budget_sar=15000)))
+    assert out["room"].budget.suggestions == [] and solver_calls == []
+
+
+def test_close_to_budget_offers_only_smaller_swaps(solver_calls, tmp_path):
+    mock_plus(tmp_path, SWAPS)
+    out = budget(initial_state(sample(budget_sar=7500)))  # 7,244 of 7,500: within, but close
     assert [s["alternative_id"] for s in out["room"].budget.suggestions] == ["p_3001"]
     assert solver_calls == []
+
+
+def test_no_budget_suggests_no_swaps(solver_calls, tmp_path):
+    mock_plus(tmp_path, SWAPS)
+    out = budget(initial_state(sample(budget_sar=None)))
+    assert out["room"].budget is None and solver_calls == []
 
 
 def test_no_budget_writes_none():

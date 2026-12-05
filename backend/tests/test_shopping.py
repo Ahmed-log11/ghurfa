@@ -164,7 +164,7 @@ def test_routes_are_mounted_in_the_app():
 
 
 def test_suggestion_carries_the_alternatives_catalog_details(client, tmp_path):
-    put_room()
+    put_room(budget_sar=7500)  # close to the 7,244 SAR total: swaps are suggested
     mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi",
                              image_url="https://www.abyat.com/p_3001.jpg")])
     (s,) = client.get(f"/api/rooms/{ROOM_ID}/shopping").json()["suggestions"]
@@ -214,7 +214,7 @@ def test_product_missing_from_the_catalog(client, tmp_path):
 
 
 def test_swap_to_a_smaller_cheaper_product(client, tmp_path):
-    before = put_room()
+    before = put_room(budget_sar=7500)
     mock_plus(tmp_path, [row("p_3001", "nightstand", 40, 35, 199, "japandi")])
     body = client.get(f"/api/rooms/{ROOM_ID}/shopping").json()
     (s,) = body["suggestions"]
