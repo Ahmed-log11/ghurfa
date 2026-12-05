@@ -4,7 +4,7 @@
 
 ## You own
 ### 1. Product matching (tool)
-- [ ] Embed every catalog product with CLIP (image + text)
+- [ ] Embed every catalog product with CLIP (image + text), using the same model as the taste side: `CLIP_MODEL_ID` in `ml/taste/style_dna.py` (`openai/clip-vit-base-patch32`), or the vectors won't be comparable. The user's taste vector comes from `get_taste_embedding(style_dna.embedding_id)`
 - [ ] Filter in this order: right room type (catalog `room_type` matches `room.type`, or `both`), fits the room (size limits from the Solver), within budget, close to the Style DNA
 - [ ] Score the whole room together, so items match each other, not just the user
 - [ ] Return a ranked shortlist per category (bed, wardrobe, rug, ...)
@@ -31,6 +31,8 @@
 2. Add your node id and the Room fields it writes to `FIELD_OWNERS` in `backend/graph/state.py` (shared file: through a PR).
 3. Declare tools with `@tool(...)` from `backend/tools/registry.py`. LLM prompts go in `backend/prompts/<node>.md`.
 4. Test against `data/rooms/sample_room.json` and `data/catalog/mock_products.csv` (copy `backend/tests/test_template.py`).
+5. Every route that takes a `room_id` must check the owner: add `user: User = Depends(current_user)` (from `backend/app/routes/auth.py`) and load the room with `store.get_room_for_user(room_id, user.id)`, never `store.get_room`. See `backend/app/routes/taste.py`.
+6. Your node's module and function name must match `NODE_PATHS` in `backend/graph/graph.py`. If you name it differently, update that table in your PR.
 
 ## Your files
 | File | What goes in it |

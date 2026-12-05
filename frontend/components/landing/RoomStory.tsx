@@ -18,8 +18,13 @@ const Scene = dynamic(() => import('./three/Scene'), { ssr: false });
 export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
   const labels = useMemo(() => buildLabels(t, lang), [t, lang]);
   const section = useRef<HTMLElement>(null);
-  const [p, setP] = useState(0);
+  // Only the active step lives in React state; fills and the total are written straight to the DOM
+  // each frame, so scrolling never re-renders this section (or the 3D canvas inside it).
+  const [active, setActive] = useState(0);
   const [visible, setVisible] = useState(false);
+  const fills = useRef<(HTMLDivElement | null)[]>([]);
+  const totalBox = useRef<HTMLDivElement>(null);
+  const totalNum = useRef<HTMLSpanElement>(null);
 
   // Scroll → target progress
   useEffect(() => {
@@ -49,7 +54,14 @@ export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
       const dt = Math.min((now - last) / 1000, 0.1);
       last = now;
       story.progress = damp(story.progress, story.target, story.reducedMotion ? 60 : 7, dt);
-      setP((old) => (Math.abs(old - story.progress) > 0.0005 ? story.progress : old));
+      const p = story.progress;
+      fills.current.forEach((f, i) => {
+        if (f) f.style.transform = `scaleY(${clamp((p - STEPS[i]) / (STEPS[i + 1] - STEPS[i]), 0, 1)})`;
+      });
+      const scene = roomProgress(p);
+      if (totalBox.current) totalBox.current.style.opacity = String(seg(scene, T.total[0] - 0.02, T.total[0]));
+      if (totalNum.current) totalNum.current.textContent = Math.round(SAMPLE_TOTAL * seg(scene, T.total[0], T.total[1])).toLocaleString('en-US');
+      setActive((old) => (stepIndex(p) === old ? old : stepIndex(p)));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -65,9 +77,6 @@ export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
     return () => io.disconnect();
   }, []);
 
-  const active = stepIndex(p);
-  const scene = roomProgress(p);
-  const total = Math.round(SAMPLE_TOTAL * seg(scene, T.total[0], T.total[1]));
 
   return (
     <section ref={section} id="how" className={s.story} aria-label={t.howEyebrow}>
@@ -78,22 +87,21 @@ export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
             <p className={s.eyebrow}>{t.howEyebrow}</p>
             <ol className={s.stepList}>
               {t.steps.map((step, i) => {
-                const fill = clamp((p - STEPS[i]) / (STEPS[i + 1] - STEPS[i]), 0, 1);
                 const on = i === active;
                 return (
                   <li key={step.n} className={on ? s.stepOn : s.stepOff} aria-current={on ? 'step' : undefined}>
                     <div className={s.stepDash} aria-hidden="true">
-                      <div className={s.stepDashFill} style={{ height: `${fill * 100}%` }} />
+                      <div ref={(n) => { fills.current[i] = n; }} className={s.stepDashFill} />
                     </div>
                     <div className={s.stepText}>
                       <span className={s.stepNum}>{step.n}</span>
                       <h3 className={s.stepTitle}>{step.title}</h3>
                       <p className={s.stepBody}>{step.body}</p>
                       {i === 2 && 'totalLabel' in step && (
-                        <div className={s.total} style={{ opacity: seg(scene, T.total[0] - 0.02, T.total[0]) }}>
+                        <div ref={totalBox} className={s.total} style={{ opacity: 0 }}>
                           <span className={s.totalLabel}>{step.totalLabel}</span>
                           <span className={s.totalValue}>
-                            {total.toLocaleString('en-US')} {t.sar}
+                            <span ref={totalNum}>0</span> {t.sar}
                           </span>
                         </div>
                       )}

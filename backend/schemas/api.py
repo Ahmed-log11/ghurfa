@@ -14,6 +14,7 @@ Units: lengths in cm, prices in SAR.
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -41,6 +42,10 @@ ErrorCode = Literal[
     "off_topic",
     "room_not_found",   # GET/POST on an unknown room id
     "invalid_request",  # body fails validation for a reason other than dimensions
+    # Accounts
+    "unauthorized",         # missing, invalid or expired token
+    "invalid_credentials",  # sign-in with a wrong email or password
+    "email_taken",          # sign-up with an email that already has an account
 ]
 
 
@@ -72,6 +77,77 @@ class CreateRoomRequest(ApiModel):
 
 
 # Response: Room (room.py)
+
+
+class RoomSummary(BaseModel):
+    """One row of GET /rooms (the signed-in user's saved rooms)."""
+
+    id: str
+    type: RoomType
+    width_cm: float
+    length_cm: float
+    created_at: datetime
+    updated_at: datetime
+
+
+# ---------------------------------------------------------------------------
+# Accounts  (email + password, bearer token)
+# ---------------------------------------------------------------------------
+
+# Same check as the sign-in screen (frontend/components/auth/Auth.tsx).
+EMAIL_PATTERN = r"^[^\s@]+@[^\s@]+\.[^\s@]+$"
+
+
+def _clean_email(value: str) -> str:
+    value = value.strip().lower()
+    if len(value) > 254 or not re.match(EMAIL_PATTERN, value):
+        raise ValueError("not a valid email")
+    return value
+
+
+class SignUpRequest(ApiModel):
+    """POST /auth/signup."""
+
+    name: str = Field(min_length=1, max_length=80)
+    email: str
+    password: str = Field(min_length=8, max_length=128)
+
+    @model_validator(mode="after")
+    def _normalise(self) -> SignUpRequest:
+        self.name = self.name.strip()
+        if not self.name:
+            raise ValueError("name: must not be empty")
+        self.email = _clean_email(self.email)
+        return self
+
+
+class SignInRequest(ApiModel):
+    """POST /auth/signin."""
+
+    email: str
+    password: str = Field(min_length=1, max_length=128)
+
+    @model_validator(mode="after")
+    def _normalise(self) -> SignInRequest:
+        self.email = _clean_email(self.email)
+        return self
+
+
+class User(BaseModel):
+    """GET /auth/me. Never includes the password hash."""
+
+    id: str
+    name: str
+    email: str
+    created_at: datetime
+
+
+class AuthResponse(BaseModel):
+    """POST /auth/signup and /auth/signin. Send the token as `Authorization: Bearer <token>`."""
+
+    token: str
+    token_type: Literal["bearer"] = "bearer"
+    user: User
 
 
 # ---------------------------------------------------------------------------
