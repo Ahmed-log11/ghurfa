@@ -2,13 +2,17 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
+Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/photos/{photo_id}/corners,
+PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
 Writes (Room state): photos, openings, renders
 
 POST /photos   screen 1: the user uploads one photo per wall (multipart: `images` + one
                `walls` value per image). Photos are saved, then the room_scout node finds the
                openings. If it is unsure about a wall, the answer asks for another photo of it,
                at most 3 times per wall (docs/API.md retry limit).
+PATCH /corners screen 2: the 4 corners of the photographed wall, tapped by the user (top-left,
+               top-right, bottom-right, bottom-left, in pixels). The render uses them to find
+               the real camera, so furniture lands at its real size against the wall.
 PATCH /openings screen 2: the user's corrected list of openings. Every opening in it counts as
                confirmed, and room_scout never moves a confirmed opening again.
 POST /render   screen 6: runs the render node on the current design and returns the new render.
@@ -19,6 +23,7 @@ Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped
 from __future__ import annotations
 
 import io
+import math
 from typing import get_args
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
@@ -53,6 +58,10 @@ class PhotosResponse(BaseModel):
 
 class OpeningsUpdate(BaseModel):
     openings: list[Opening] = Field(max_length=30)
+
+
+class CornersUpdate(BaseModel):
+    corners: list[tuple[float, float]] = Field(min_length=4, max_length=4)
 
 
 class RenderResponse(BaseModel):
@@ -139,6 +148,22 @@ async def upload_photos(
     message = scout.photo_request(room.openings, photo_asks(room, unsure))
     asking = message is not None and "add a photo" in message
     return PhotosResponse(openings=room.openings, needs_more_photos=asking, message=message)
+
+
+@router.patch("/photos/{photo_id}/corners", response_model=Photo, responses=_ERRORS)
+def update_corners(room_id: str, photo_id: str, body: CornersUpdate, user: User = Depends(current_user)) -> Photo:
+    room = _room(room_id, user)
+    if not any(p.id == photo_id for p in room.photos):
+        raise ApiError(422, "invalid_request", f"No photo {photo_id} in this room")
+    # this keeps the taps on the photo (a little outside is fine: a corner can be just off the edge)
+    size = Image.open(scout.photo_path(next(p for p in room.photos if p.id == photo_id))).size
+    for x, y in body.corners:
+        if not (math.isfinite(x) and math.isfinite(y)) or not (
+                -0.25 * size[0] <= x <= 1.25 * size[0] and -0.25 * size[1] <= y <= 1.25 * size[1]):
+            raise ApiError(422, "invalid_request", "Each corner must be on the photo")
+    photos = [p.model_copy(update={"corners": body.corners}) if p.id == photo_id else p for p in room.photos]
+    saved = store.save_room(room.model_copy(update={"photos": photos}))
+    return next(p for p in saved.photos if p.id == photo_id)
 
 
 @router.patch("/openings", response_model=list[Opening], responses=_ERRORS)

@@ -270,3 +270,102 @@ def test_render_endpoint(room):
     finally:
         store.save_room(before)
         app.dependency_overrides.clear()
+
+
+# ---------------------------------------------------------------------------
+# Camera from the wall's 4 corners (screen 2 taps)
+# ---------------------------------------------------------------------------
+
+
+def sample_room() -> Room:
+    return Room.model_validate(json.loads(SAMPLE.read_text(encoding="utf-8")))
+
+
+def _true_camera(room, size):
+    """A phone that is NOT where the guess puts it: off to the side, lower, turned, wider lens."""
+    import math
+    import numpy as np
+    guess = rt.guessed_camera("north", room, size)
+    yaw, pitch = math.radians(12), math.radians(8)
+    turn = np.array([[math.cos(yaw), 0, -math.sin(yaw)], [0, 1, 0], [math.sin(yaw), 0, math.cos(yaw)]])
+    tilt = np.array([[1, 0, 0], [0, math.cos(pitch), -math.sin(pitch)], [0, math.sin(pitch), math.cos(pitch)]])
+    R = tilt @ turn @ guess.R
+    eye = np.array([room.width_cm * 0.35, room.length_cm * 0.8, 120.0])
+    f = (max(size) / 2) / math.tan(math.radians(85) / 2)
+    return rt.Camera(R, -R @ eye, f, size[0] / 2, size[1] / 2)
+
+
+def _wall_corners(cam, room):
+    import numpy as np
+    W, H = room.width_cm, room.height_cm
+    u, v, _ = cam.project(np.array([(0, 0, H), (W, 0, H), (W, 0, 0), (0, 0, 0)], float))
+    return list(zip(u.tolist(), v.tolist()))
+
+
+def test_corners_give_back_the_real_camera():
+    import numpy as np
+    room = sample_room()
+    true = _true_camera(room.room, SIZE)
+    cam = rt.camera_from_corners(_wall_corners(true, room.room), "north", room.room, SIZE)
+    assert cam is not None
+    pts = np.array([(50, 30, 0), (300, 100, 75), (200, 250, 0), (380, 20, 200)], float)
+    u1, v1, _ = true.project(pts)
+    u2, v2, _ = cam.project(pts)
+    assert np.abs(u1 - u2).max() < 2 and np.abs(v1 - v2).max() < 2
+    assert abs(cam.f - true.f) / true.f < 0.02
+
+
+def test_item_boxes_follow_the_corners_not_the_guess():
+    room = sample_room()
+    true = _true_camera(room.room, SIZE)
+    corners = _wall_corners(true, room.room)
+    it = item(210, 100)
+    [guessed] = rt.project_items(room.room, [it], "north", SIZE)
+    [real] = rt.project_items(room.room, [it], "north", SIZE, corners)
+    import numpy as np
+    P = np.array([(x, y, z) for x, y in rt._corners(it) for z in (0.0, it.h_cm)])
+    u, v, _ = true.project(P)
+    expect = (int(u.min()), int(v.min()), int(u.max()), int(v.max()))
+    assert all(abs(a - b) <= 2 for a, b in zip(real.box, expect))
+    assert guessed.box != real.box
+
+
+def test_nonsense_corners_fall_back_to_the_guess():
+    room = sample_room()
+    crossed = [(100, 100), (700, 500), (700, 100), (100, 500)]          # a bow tie, not a wall
+    assert rt.camera_from_corners(crossed, "north", room.room, SIZE) is None
+    cam = rt.camera("north", room.room, SIZE, crossed)
+    guess = rt.guessed_camera("north", room.room, SIZE)
+    assert (cam.R == guess.R).all() and (cam.T == guess.T).all()
+
+
+def test_corners_work_for_every_wall():
+    import numpy as np
+    room = sample_room()
+    for wall in ("north", "east", "south", "west"):
+        import math
+        true = rt.guessed_camera(wall, room.room, SIZE)
+        true.f *= 0.8                                                     # a wider lens than the guess
+        yaw = math.radians(15)                                            # and turned a little
+        true.R = np.array([[math.cos(yaw), 0, -math.sin(yaw)], [0, 1, 0],
+                           [math.sin(yaw), 0, math.cos(yaw)]]) @ true.R
+        left, right, _ = rt._wall_frame(wall, room.room)
+        across, H = room.room.wall_length(wall), room.room.height_cm
+        up = np.array([0, 0, 1.0])
+        P = [left + up * H, left + right * across + up * H, left + right * across, left]
+        u, v, _ = true.project(np.array(P))
+        cam = rt.camera_from_corners(list(zip(u, v)), wall, room.room, SIZE)
+        assert cam is not None, wall
+        assert abs(cam.f - true.f) / true.f < 0.02, wall
+
+
+def test_straight_on_photo_still_puts_the_wall_in_the_right_place():
+    import numpy as np
+    room = sample_room()
+    true = rt.guessed_camera("north", room.room, SIZE)
+    true.T = true.T + np.array([0, 0, -60.0])                             # 60 cm closer than the guess
+    corners = _wall_corners(true, room.room)
+    cam = rt.camera_from_corners(corners, "north", room.room, SIZE)
+    assert cam is not None
+    back = _wall_corners(cam, room.room)
+    assert max(abs(a - b) for p, q in zip(corners, back) for a, b in zip(p, q)) < 1

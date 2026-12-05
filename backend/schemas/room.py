@@ -76,6 +76,10 @@ class Photo(StateModel):
     id: str
     url: str
     wall: Wall
+    # Screen 2: the user taps the photographed wall's 4 corners, in pixels of the saved photo,
+    # in this order: top-left, top-right, bottom-right, bottom-left. The render works out the
+    # real camera from them. None = not tapped yet: the render guesses the camera.
+    corners: list[tuple[float, float]] | None = Field(default=None, min_length=4, max_length=4)
 
 
 class Opening(StateModel):

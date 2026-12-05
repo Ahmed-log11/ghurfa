@@ -66,7 +66,7 @@ def best_photo(room: Room) -> tuple[Photo, Image.Image, list[rt.ItemBox]] | None
             img = Image.open(photo_path(photo)).convert("RGB")
         except OSError:
             continue
-        boxes = rt.project_items(room.room, room.items, photo.wall, img.size)
+        boxes = rt.project_items(room.room, room.items, photo.wall, img.size, photo.corners)
         if best is None or len(boxes) > len(best[2]):
             best = (photo, img, boxes)
     return best
@@ -102,7 +102,7 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     boxes = boxes[: rt.MAX_ITEMS_IN_PROMPT]
 
     guide = rt.guide_image(img, boxes)
-    pasted = rt.composite_render(img, boxes)      # real products, right places
+    pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners)   # real products, right places
     result, verified, tries = None, False, 0
     if renderer is not None:
         prompt = rt.render_prompt(boxes, rt.product_names())
