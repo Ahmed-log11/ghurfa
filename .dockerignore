@@ -10,3 +10,5 @@ data/catalog/models
 data/catalog/images
 data/uploads
 .snap_tmp*
+data/renders
+dev.db
