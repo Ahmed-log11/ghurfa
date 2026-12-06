@@ -2,6 +2,15 @@
 // MOCK: openings, pieces and prices are samples until the backend routes exist
 // (photo routes → openings, design route SSE → pieces, shopping routes → items).
 // This is NOT the Room schema; when wiring the API, map from backend/schemas/room.py, don't change it here.
+// Real backend data lives in `backendRoom` (types in lib/room.ts).
+
+import type { Room, RoomType, Wall } from '@/lib/room';
+
+/** Photo slot i on step 1 is this wall. */
+export const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
+
+/** Room type chip i → backend RoomType; null = not supported by the backend yet ("Soon"). */
+export const ROOM_TYPES: (RoomType | null)[] = ['bedroom', 'majlis', null, null, null];
 
 export type Opening = { kind: 'door' | 'window' | 'ac'; conf: number; confirmed: boolean; box: [number, number, number, number] };
 
@@ -15,7 +24,12 @@ export type FlowState = {
   type: number;
   /** width, length, height in cm — from the tape measure only */
   dims: [number, number, number];
+  /** Previews, slot i = WALLS[i]. '' = on the backend but no preview (the API does not serve photos back). */
   photos: string[];
+  /** Same index as photos: the File while it is not uploaded yet, null once on the backend (or a mock sample). */
+  photoFiles: (File | null)[];
+  /** The room as the backend last returned it (openings from the room scout included); null until created. */
+  backendRoom: Room | null;
   openings: Opening[];
   who: number[];
   budget: number;
@@ -94,10 +108,39 @@ const ROOMS: Record<string, { name: { ar: string; en: string }; type: number; di
   majlis: { name: { ar: 'المجلس', en: 'Majlis' }, type: 1, dims: [600, 450, 320], reached: 7 },
 };
 
+/** The sample rooms (?room=bedroom|living|majlis) and 'new' never touch the backend. */
+export const isMockRoom = (roomId: string | null) => !roomId || roomId === 'new' || roomId in ROOMS;
+
+export const TYPE_NAMES: Record<RoomType, { ar: string; en: string }> = {
+  bedroom: { ar: 'غرفة النوم', en: 'Bedroom' },
+  majlis: { ar: 'المجلس', en: 'Majlis' },
+};
+
+/** State for a room loaded from the backend (GET /rooms/{id}). Later steps still use the mock fields. */
+export function stateFromRoom(room: Room, step: number | null): FlowState {
+  const reached = Math.min(Math.max(step ?? 1, 1), 7);
+  // Slots are filled in wall order, so the uploaded walls are a prefix: north, east, ...
+  let slots = 0;
+  while (slots < WALLS.length && room.photos.some((p) => p.wall === WALLS[slots])) slots++;
+  return {
+    ...initialState(null, null),
+    roomId: room.id,
+    name: TYPE_NAMES[room.room.type],
+    step: reached,
+    reached,
+    type: ROOM_TYPES.indexOf(room.room.type),
+    dims: [room.room.width_cm, room.room.length_cm, room.room.height_cm],
+    photos: Array(slots).fill(''),
+    photoFiles: Array(slots).fill(null),
+    backendRoom: room,
+  };
+}
+
 export function initialState(roomId: string | null, step: number | null): FlowState {
   const known = roomId ? ROOMS[roomId] : undefined;
   const reached = known ? known.reached : 1;
   const s = Math.min(Math.max(step ?? reached, 1), reached);
+  const photos = known ? ['/landing/rooms/bedroom.webp', '/landing/rooms/living.webp'] : [];
   return {
     roomId: known ? roomId! : 'new',
     name: known ? known.name : { ar: 'غرفة جديدة', en: 'New room' },
@@ -106,7 +149,9 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     view: false,
     type: known ? known.type : 0,
     dims: known ? known.dims : [420, 380, 300],
-    photos: known ? ['/landing/rooms/bedroom.webp', '/landing/rooms/living.webp'] : [],
+    photos,
+    photoFiles: photos.map(() => null),
+    backendRoom: null,
     openings: MOCK_OPENINGS.map((o) => ({ ...o, confirmed: known ? (reached > 2 || o.confirmed) : o.confirmed })),
     who: [1],
     budget: 15000,

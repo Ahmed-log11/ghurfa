@@ -105,7 +105,7 @@ the browser.
 | `COORDINATOR_EFFORT` | No | `medium` (default) | `nodes/coordinator_agent.py` |
 | `GHURFA_CATALOG` | No | Unset = `data/catalog/products.csv` | `tools/catalog.py` |
 | `GHURFA_UPLOADS_DIR` | No | Set in the Dockerfile to `/app/data/uploads`; mount the volume there | `nodes/room_scout.py` |
-| `GHURFA_VISION_MODEL` | No | **Leave unset** (see 5.8) | `ml/taste/style_dna.py` |
+| `GHURFA_VISION_MODEL` | Recommended | `anthropic:claude-sonnet-5-5` (needs `ANTHROPIC_API_KEY`). Unset = CLIP only, no style reading (5.8) | `ml/taste/style_dna.py` |
 | `GHURFA_YOLO_WEIGHTS` | No | **Leave unset** (see 5.7) | `nodes/room_scout.py` |
 | `RAILWAY_DOCKERFILE_PATH` | Railway only | `backend/Dockerfile` | Railway build |
 | `PORT` | Set by the host | Do not set it yourself | Dockerfile `CMD` |
@@ -269,12 +269,12 @@ The flow still works if users mark openings by hand. To enable it: add `ultralyt
 `opencv`, so a larger image), bake the `.pt` into the image or volume, set `GHURFA_YOLO_WEIGHTS`.
 Owner: Person 2.
 
-### 5.8 `GHURFA_VISION_MODEL` needs a provider package that is not installed
+### 5.8 `GHURFA_VISION_MODEL` (fixed)
 
-`get_vision_model()` calls LangChain `init_chat_model("provider:model")`, which needs
-`langchain-anthropic` or `langchain-openai`; neither is in `requirements.txt` (the comment there
-says to add one). Setting the variable without the package makes the inspiration route fail. Leave
-it unset: inspiration then gets CLIP vectors but no style/colour reading. Owner: Ahmed.
+`langchain-anthropic` is now in `requirements.txt`, so `GHURFA_VISION_MODEL=anthropic:claude-sonnet-5-5`
+works with the same `ANTHROPIC_API_KEY`. Unset, inspiration still gets CLIP vectors but the Style DNA
+has no styles or materials, so the Matching `taste` and `tone` scores are empty. To use Gemini instead,
+add `langchain-google-genai` and set `google_genai:<model>`. Owner: Ahmed.
 
 ### 5.9 Stubs that are not deploy problems yet
 

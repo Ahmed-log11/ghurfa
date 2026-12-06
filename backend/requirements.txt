@@ -4,7 +4,8 @@ pydantic>=2.7,<3
 python-multipart>=0.0.9
 langchain-core>=0.3
 langgraph>=0.2
-langchain>=0.3            # init_chat_model for GHURFA_VISION_MODEL; add one provider package (langchain-openai or langchain-anthropic) when you pick a model
+langchain>=0.3            # init_chat_model for GHURFA_VISION_MODEL
+langchain-anthropic>=1.0  # provider for GHURFA_VISION_MODEL=anthropic:... (reads inspiration images)
 sqlalchemy>=2.0
 psycopg[binary]>=3.1
 pillow>=10

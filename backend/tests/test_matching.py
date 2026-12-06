@@ -528,7 +528,8 @@ def test_liked_wood_tone_ranks_furniture_higher(room, tmp_path, embeddings):
     oak = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": ["light oak"]})})
     assert ids(match(oak, "nightstand")) == ["p_0001", "p_0002"]
     rugs = match(walnut, "rug")                                   # rugs are not wood: no tone score
-    assert ids(rugs) == ["p_0003", "p_0004"] and all(c.tone_score is None for c in rugs.candidates)
+    # (Ahmed, palette warmth) the order of the two rugs now follows the warm palette, not the price
+    assert sorted(ids(rugs)) == ["p_0003", "p_0004"] and all(c.tone_score is None for c in rugs.candidates)
 
 
 def test_score_parts_combine():
@@ -537,3 +538,41 @@ def test_score_parts_combine():
     assert ScoreParts(taste=0.8).combine() == 0.8
     assert ScoreParts(taste=0.8, clip=0.4).combine() == 0.6
     assert ScoreParts(taste=0.8, clip=0.4, tone=1.0).combine() == round(0.75 * 0.6 + 0.25, 4)
+
+
+# ---------------------------------------------------------------------------
+# Palette warmth (added by Ahmed): the chosen palette nudges warmer or cooler photos up
+# ---------------------------------------------------------------------------
+
+
+def test_warm_palette_ranks_warmer_photos_higher(room, tmp_path, embeddings):
+    write_catalog(tmp_path, [row("p_0003", "rug", 200, 300, 500, h=1),   # cheaper, cool photo
+                             row("p_0004", "rug", 200, 300, 600, h=1)])  # warm photo
+    embeddings({p: [1.0, 0.0] for p in ("p_0003", "p_0004")},
+               {"p_0003": (0.6, -0.1), "p_0004": (0.6, 0.3)})
+    warm = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"warmth": 0.8})})
+    res = match(warm, "rug")
+    assert ids(res) == ["p_0004", "p_0003"]
+    assert [c.palette_score for c in res.candidates] == [1.0, 0.1111]   # on the fixed band
+    cool = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"warmth": 0.2})})
+    assert ids(match(cool, "rug")) == ["p_0003", "p_0004"]
+
+
+def test_neutral_or_missing_palette_gives_no_palette_score(room, tmp_path, embeddings):
+    write_catalog(tmp_path, [row("p_0003", "rug", 200, 300, 500, h=1),
+                             row("p_0004", "rug", 200, 300, 600, h=1)])
+    embeddings({p: [1.0, 0.0] for p in ("p_0003", "p_0004")},
+               {"p_0003": (0.6, -0.1), "p_0004": (0.6, 0.3)})
+    neutral = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"warmth": 0.55})})
+    no_palette = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"palette": []})})
+    for r in (neutral, no_palette):
+        res = match(r, "rug")
+        assert ids(res) == ["p_0003", "p_0004"]                   # back to price order
+        assert all(c.palette_score is None for c in res.candidates)
+
+
+def test_score_parts_combine_with_palette():
+    from backend.tools.matching import ScoreParts
+
+    assert ScoreParts(taste=0.8, palette=1.0).combine() == round(0.85 * 0.8 + 0.15, 4)
+    assert ScoreParts(taste=0.8, palette=None).combine() == 0.8
