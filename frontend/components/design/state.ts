@@ -7,6 +7,8 @@
 import type { Room, RoomType, Wall } from '@/lib/room';
 // Screen 4 (Ahmed)
 import type { StyleDNA } from '@/lib/room';
+// Screen 2 (Basma)
+import type { Opening as BackendOpening } from '@/lib/room';
 
 /** Photo slot i on step 1 is this wall. */
 export const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
@@ -51,6 +53,9 @@ export type FlowState = {
   // Screen 5 (Ahmed)
   /** POST /design is streaming: Back and the step rail are locked */
   designRunning: boolean;
+  // Screen 2 (Basma): real rooms only (mock rooms keep using `openings` above)
+  /** the user's edited list of openings, saved with PATCH /openings on Continue; null = not loaded yet */
+  openingsDraft: BackendOpening[] | null;
 };
 
 export const PALETTES = [
@@ -192,6 +197,8 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     tasteBusy: false,
     // Screen 5 (Ahmed)
     designRunning: false,
+    // Screen 2 (Basma)
+    openingsDraft: null,
     work: reached >= 6 ? 5 : 0,
   };
 }

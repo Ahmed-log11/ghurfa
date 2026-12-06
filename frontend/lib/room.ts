@@ -25,6 +25,9 @@ export type Photo = {
   id: string;
   url: string;
   wall: Wall;
+  // Screen 2 (Basma): the photographed wall's 4 corners in pixels of the saved photo
+  // (top-left, top-right, bottom-right, bottom-left); null until the user taps them
+  corners?: [number, number][] | null;
 };
 
 export type Opening = {

@@ -3,12 +3,16 @@
 import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
 import s from '../flow.module.css';
+// Screen 2 (Basma): real rooms get the wired screen
+import StepOpeningsLive from './StepOpeningsLive';
 
 const UNSURE = 0.8;
 
 /** Step 2 · what YOLO found in the wall photos. The user confirms each one. */
-export default function StepOpenings({ st, set, openChat }: StepProps) {
+export default function StepOpenings(props: StepProps) {
+  const { st, set, openChat } = props;
   const t = useTranslations('design');
+  if (st.backendRoom) return <StepOpeningsLive {...props} />; // Screen 2 (Basma)
   const photo = st.photos[0];
   const confirm = (i: number) => set({ openings: st.openings.map((o, j) => (j === i ? { ...o, confirmed: true } : o)) });
 

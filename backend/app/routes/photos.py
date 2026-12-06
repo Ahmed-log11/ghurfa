@@ -2,7 +2,8 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/photos/{photo_id}/corners,
+Purpose: POST /rooms/{id}/photos, GET /rooms/{id}/photos/{photo_id}/image,
+PATCH /rooms/{id}/photos/{photo_id}/corners,
 PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
 Writes (Room state): photos, openings, renders
 
@@ -10,6 +11,7 @@ POST /photos   screen 1: the user uploads one photo per wall (multipart: `images
                `walls` value per image). Photos are saved, then the room_scout node finds the
                openings. If it is unsure about a wall, the answer asks for another photo of it,
                at most 3 times per wall (docs/API.md retry limit).
+GET /image     screen 2: the saved photo, owner only (the browser cannot read data/uploads itself).
 PATCH /corners screen 2: the 4 corners of the photographed wall, tapped by the user (top-left,
                top-right, bottom-right, bottom-left, in pixels). The render uses them to find
                the real camera, so furniture lands at its real size against the wall.
@@ -28,6 +30,7 @@ from typing import get_args
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field, ValidationError
 
@@ -148,6 +151,18 @@ async def upload_photos(
     message = scout.photo_request(room.openings, photo_asks(room, unsure))
     asking = message is not None and "add a photo" in message
     return PhotosResponse(openings=room.openings, needs_more_photos=asking, message=message)
+
+
+@router.get("/photos/{photo_id}/image", response_class=FileResponse,
+            responses={200: {"content": {"image/jpeg": {}}}, **_ERRORS})
+def photo_image(room_id: str, photo_id: str, user: User = Depends(current_user)) -> FileResponse:
+    """The saved photo itself, for screen 2 (tap the wall corners). Only the room's owner gets it."""
+    room = _room(room_id, user)
+    photo = next((p for p in room.photos if p.id == photo_id), None)
+    path = scout.photo_path(photo) if photo else None
+    if path is None or not path.exists():
+        raise ApiError(404, "room_not_found", f"No photo {photo_id} in this room")
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.patch("/photos/{photo_id}/corners", response_model=Photo, responses=_ERRORS)

@@ -14,6 +14,8 @@ import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
 import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
 // Screen 5 (Ahmed)
 import type { DesignEvent, DoneEvent, StepEvent } from './room';
+// Screen 2 (Basma)
+import type { Opening, Photo } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -182,6 +184,37 @@ export function uploadPhotos(id: string, files: File[], walls: Wall[]): Promise<
   files.forEach((f) => form.append('images', f));
   walls.forEach((w) => form.append('walls', w));
   return api<PhotosResponse>(`/rooms/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
+}
+
+// ---------- Screen 2 (Basma): openings and wall corners (docs/API.md "Photos") ----------
+
+/** PATCH /rooms/{id}/openings → the saved list (every opening in it becomes confirmed). */
+export function saveOpenings(id: string, openings: Opening[]): Promise<Opening[]> {
+  return api<Opening[]>(`/rooms/${encodeURIComponent(id)}/openings`, { method: 'PATCH', body: { openings } });
+}
+
+/** PATCH /rooms/{id}/photos/{photo_id}/corners → the updated photo. Corners in pixels of the saved photo. */
+export function saveCorners(id: string, photoId: string, corners: [number, number][]): Promise<Photo> {
+  return api<Photo>(`/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/corners`,
+    { method: 'PATCH', body: { corners } });
+}
+
+/**
+ * GET /rooms/{id}/photos/{photo_id}/image → an object URL for <img> (owner only, so it needs the
+ * sign-in token, which an <img src> cannot send). Call URL.revokeObjectURL when done.
+ */
+export async function photoImageUrl(id: string, photoId: string, signal?: AbortSignal): Promise<string> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/image`,
+      { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network', String(e));
+  }
+  if (!res.ok) throw new ApiError(res.status, res.status === 401 ? 'unauthorized' : 'unknown', res.statusText);
+  return URL.createObjectURL(await res.blob());
 }
 
 // ---------- Screen 4 (Ahmed): taste (docs/API.md "Taste") ----------

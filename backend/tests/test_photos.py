@@ -215,3 +215,16 @@ def test_corners_need_four_points_on_the_photo(client):
     assert client.patch(url, json={"corners": far}).status_code == 422
     assert client.patch(f"/api/rooms/{ROOM_ID}/photos/ph_999/corners",
                         json={"corners": [[0, 0], [9, 0], [9, 9], [0, 9]]}).status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# GET /photos/{id}/image
+# ---------------------------------------------------------------------------
+
+
+def test_owner_gets_the_saved_photo(client):
+    upload(client, ["north"], fake_detector(conf=0.9))
+    pid = store.get_room(ROOM_ID).photos[-1].id
+    r = client.get(f"/api/rooms/{ROOM_ID}/photos/{pid}/image")
+    assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"          # a JPEG
+    assert client.get(f"/api/rooms/{ROOM_ID}/photos/ph_999/image").status_code == 404
