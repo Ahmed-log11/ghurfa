@@ -10,6 +10,8 @@
  */
 
 import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
+// Screen 4 (Ahmed)
+import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -178,6 +180,26 @@ export function uploadPhotos(id: string, files: File[], walls: Wall[]): Promise<
   files.forEach((f) => form.append('images', f));
   walls.forEach((w) => form.append('walls', w));
   return api<PhotosResponse>(`/rooms/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
+}
+
+// ---------- Screen 4 (Ahmed): taste (docs/API.md "Taste") ----------
+
+/** GET /rooms/{id}/taste → the Style DNA, or null before any palette or image. */
+export function getTaste(id: string, signal?: AbortSignal): Promise<StyleDNA | null> {
+  return api<StyleDNA | null>(`/rooms/${encodeURIComponent(id)}/taste`, { signal });
+}
+
+/** POST /rooms/{id}/taste/palette with the palette's own colours → the rebuilt Style DNA. */
+export function savePalette(id: string, colors: string[]): Promise<StyleDNA> {
+  const body: PaletteRequest = { colors };
+  return api<StyleDNA>(`/rooms/${encodeURIComponent(id)}/taste/palette`, { method: 'POST', body });
+}
+
+/** POST /rooms/{id}/taste/inspiration (multipart, one "images" field per file, at most 10). Slow: ~2-3 s per image. */
+export function uploadInspiration(id: string, files: File[]): Promise<InspirationResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('images', f));
+  return api<InspirationResponse>(`/rooms/${encodeURIComponent(id)}/taste/inspiration`, { method: 'POST', body: form });
 }
 
 /** Revoke the token on the server (best effort), then forget it here. */

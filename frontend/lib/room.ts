@@ -53,3 +53,29 @@ export type PhotosResponse = {
   needs_more_photos: boolean;
   message: string | null;
 };
+
+// ---------- Screen 4 (Ahmed): taste ----------
+
+/** backend/schemas/room.py StyleTag (must match docs/CATALOG.md). */
+export type StyleTag =
+  | 'modern_najdi' | 'minimal' | 'classic_gulf' | 'japandi'
+  | 'contemporary' | 'warm_modern' | 'scandinavian';
+
+/** backend/schemas/room.py StyleDNA, only the fields screen 4 shows. */
+export type StyleDNA = {
+  /** weights 0-1, sum to 1 (empty until an image is read) */
+  styles: Partial<Record<StyleTag, number>>;
+  /** #RRGGBB */
+  palette: string[];
+  /** free text from the vision model: data, shown as is */
+  materials: string[];
+};
+
+/** POST /rooms/{id}/taste/palette body (we send colors; preset_id is not used by the frontend). */
+export type PaletteRequest = { colors: string[] };
+
+/** POST /rooms/{id}/taste/inspiration answer. */
+export type InspirationResponse = {
+  image_ids: string[];
+  style_dna: StyleDNA;
+};

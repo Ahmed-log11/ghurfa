@@ -5,6 +5,8 @@
 // Real backend data lives in `backendRoom` (types in lib/room.ts).
 
 import type { Room, RoomType, Wall } from '@/lib/room';
+// Screen 4 (Ahmed)
+import type { StyleDNA } from '@/lib/room';
 
 /** Photo slot i on step 1 is this wall. */
 export const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
@@ -39,6 +41,13 @@ export type FlowState = {
   inspiration: string[];
   pinLinks: string[];
   work: number;
+  // Screen 4 (Ahmed): taste, real rooms only (mock rooms keep using palette / inspiration above)
+  /** the backend's Style DNA (GET /taste or the last POST answer); null = none yet */
+  styleDna: StyleDNA | null;
+  /** index in PALETTES saved on the backend; null = no palette picked yet (Continue needs one) */
+  paletteSaved: number | null;
+  /** a palette save or an inspiration upload is running: Continue waits */
+  tasteBusy: boolean;
 };
 
 export const PALETTES = [
@@ -47,6 +56,20 @@ export const PALETTES = [
   ['#F6F4EF', '#DCCFB8', '#A98B63', '#4A3B2A'],
   ['#DCE3E8', '#8FA6B5', '#3E5566', '#1F2A33'],
 ];
+
+// ---------- Screen 4 (Ahmed): taste ----------
+
+/** POST /taste/inspiration takes at most 10 images (backend MAX_IMAGES). */
+export const MAX_INSPIRATION = 10;
+
+/** Which PALETTES entry the backend saved, or null. After a pick, style_dna.palette is exactly
+ *  those colours; with images only it holds image colours, which match no entry. */
+export function savedPaletteIndex(dna: StyleDNA | null): number | null {
+  if (!dna) return null;
+  const same = (p: string[]) => p.length === dna.palette.length && p.every((c, k) => c.toLowerCase() === dna.palette[k].toLowerCase());
+  const i = PALETTES.findIndex(same);
+  return i >= 0 ? i : null;
+}
 
 export type Item = {
   name: { ar: string; en: string };
@@ -160,6 +183,10 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     palette: 1,
     inspiration: known ? ['/landing/rooms/living.webp', '/landing/band/cozy-room.webp'] : [],
     pinLinks: [],
+    // Screen 4 (Ahmed)
+    styleDna: null,
+    paletteSaved: null,
+    tasteBusy: false,
     work: reached >= 6 ? 5 : 0,
   };
 }

@@ -102,6 +102,11 @@ export default function DesignFlow() {
       if (live && !st.backendRoom && !ROOM_TYPES[st.type]) return t('typeError');
     }
     if (st.step === 2 && st.openings.some((o) => !o.confirmed)) return t('openingsError');
+    // Screen 4 (Ahmed): palette and images are saved when picked/added (StepTaste), so Continue only checks.
+    if (st.step === 4 && st.backendRoom) {
+      if (st.tasteBusy) return t('tasteBusyError');
+      if (st.paletteSaved == null) return t('palError');
+    }
     return null;
   };
 
