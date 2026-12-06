@@ -136,7 +136,8 @@ def test_broken_image_is_rejected(client):
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_image"
 
 
-def test_no_detector_yet_still_saves_the_photo(client):
+def test_no_detector_yet_still_saves_the_photo(client, monkeypatch):
+    monkeypatch.delenv("GHURFA_YOLO_WEIGHTS", raising=False)   # no trained model on this machine either
     before = store.get_room(ROOM_ID)
     r = upload(client, ["south"], None)
     assert r.status_code == 200
