@@ -150,8 +150,19 @@ def _db() -> Engine:
     return _engine
 
 
+_last_now: datetime | None = None
+
+
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    """UTC now, strictly increasing within this process. Windows clocks tick about every 15 ms,
+    so two rooms saved back to back could get the same time and "newest first" would be a coin toss."""
+    global _last_now
+    with _lock:
+        now = datetime.now(timezone.utc)
+        if _last_now is not None and now <= _last_now:
+            now = _last_now + timedelta(microseconds=1)
+        _last_now = now
+        return now
 
 
 def _aware(dt: datetime) -> datetime:
