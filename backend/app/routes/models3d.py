@@ -11,7 +11,9 @@ POST /products/{id}/model   Signed-in only. Starts a real 3D model with TRELLIS.
                             (costs about $0.25 per product, once). The next GET returns it when ready.
 
 Making a real model costs money, so only signed-in users can start one, each product is tried at most
-once, and a product that is already being made is not started twice.
+once, a product that is already being made is not started twice, and there is a limit on how many
+products get a real model in all (GHURFA_TRELLIS_LIMIT, default 100). Past the limit the product keeps
+its free box and the answer says the limit is reached.
 """
 
 from __future__ import annotations
@@ -32,6 +34,12 @@ from ml.vision import product_to_3d as p3d
 router = APIRouter(prefix="/products/{product_id}", tags=["3d models"])
 
 _in_progress: set[str] = set()        # products being made right now
+LIMIT_MESSAGE = "The limit of {limit} real 3D models is reached, so this product stays a box."
+
+
+def trellis_limit() -> int:
+    """How many products may get a real model in all (each one costs about $0.25, once)."""
+    return int(os.environ.get("GHURFA_TRELLIS_LIMIT", "100"))
 _lock = threading.Lock()
 
 
@@ -39,6 +47,8 @@ class ModelStatus(BaseModel):
     product_id: str
     kind: str | None          # "trellis", "box", or None if nothing was made yet
     upgrading: bool           # True while a real model is being made
+    limit_reached: bool = False   # True if no more real models can be made
+    message: str | None = None    # why nothing was started, for the screen
 
 
 def _row(product_id: str) -> dict:
@@ -74,9 +84,13 @@ async def get_model(product_id: str) -> FileResponse:
 def start_model(product_id: str, tasks: BackgroundTasks, user: User = Depends(current_user)) -> ModelStatus:
     row = _row(product_id)
     start = bool(os.environ.get("FAL_KEY")) and p3d.worth_trying_trellis(product_id)
+    limit = trellis_limit()
     with _lock:
-        if start and product_id not in _in_progress:
+        # this counts the models already paid for, plus the ones being made right now
+        full = start and product_id not in _in_progress and p3d.trellis_used() + len(_in_progress) >= limit
+        if start and not full and product_id not in _in_progress:
             _in_progress.add(product_id)
             tasks.add_task(_upgrade, row)
         upgrading = product_id in _in_progress
-    return ModelStatus(product_id=product_id, kind=p3d.model_kind(product_id), upgrading=upgrading)
+    return ModelStatus(product_id=product_id, kind=p3d.model_kind(product_id), upgrading=upgrading,
+                       limit_reached=full, message=LIMIT_MESSAGE.format(limit=limit) if full else None)
