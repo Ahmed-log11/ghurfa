@@ -7,6 +7,8 @@
 import type { Room, RoomType, Wall } from '@/lib/room';
 // Screen 4 (Ahmed)
 import type { StyleDNA } from '@/lib/room';
+// Screen 7 (Shaden)
+import type { ShoppingList } from '@/lib/room';
 
 /** Photo slot i on step 1 is this wall. */
 export const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
@@ -51,6 +53,9 @@ export type FlowState = {
   // Screen 5 (Ahmed)
   /** POST /design is streaming: Back and the step rail are locked */
   designRunning: boolean;
+  // Screen 7 (Shaden): shopping, real rooms only (mock rooms keep ITEMS / TOTAL)
+  /** the last GET /shopping or swap answer; null = not loaded yet */
+  shopping: ShoppingList | null;
 };
 
 export const PALETTES = [
@@ -192,6 +197,8 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     tasteBusy: false,
     // Screen 5 (Ahmed)
     designRunning: false,
+    // Screen 7 (Shaden)
+    shopping: null,
     work: reached >= 6 ? 5 : 0,
   };
 }
