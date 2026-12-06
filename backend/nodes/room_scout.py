@@ -139,9 +139,12 @@ def room_scout(state: GraphState, detector: Detector | None = None, photo_asks: 
     per_photo: list[PhotoDetections] = []
     for photo in room.photos:
         try:
-            per_photo.append(detector(photo))
+            found = detector(photo)
         except Exception:  # one unreadable photo must not stop the others
             continue
+        if photo.corners:  # screen 2 corners: map_openings_to_walls can use the real camera
+            found = found.model_copy(update={"corners": photo.corners})
+        per_photo.append(found)
     if not per_photo:
         return node_update(NODE, room, events=[step(NODE, LABEL, "Could not read the photos.")])
 

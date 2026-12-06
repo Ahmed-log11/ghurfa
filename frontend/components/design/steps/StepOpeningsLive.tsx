@@ -8,7 +8,8 @@
  *  - Left: each wall photo. The user taps the wall's 4 corners (top-left, top-right, bottom-right,
  *    bottom-left) and can drag a dot to fix it; a magnifier shows the spot under the finger.
  *    Saved with PATCH /photos/{id}/corners. The render uses them to put furniture at its real
- *    size against the real wall.
+ *    size against the real wall, and the room scout uses them to put each door and window on
+ *    the wall it is really on (the list on the right is reloaded).
  *  - Right: the doors, windows and AC the room scout found, which the user can fix, delete or
  *    add by hand. Saved with PATCH /openings on Continue (saveStep2 in DesignFlow).
  * Backend: backend/app/routes/photos.py. Units: cm for openings, pixels of the saved photo for corners.
@@ -72,7 +73,12 @@ export default function StepOpeningsLive({ st, set, lang }: StepProps) {
           </div>
         )}
         {photo ? <CornerEditor key={photo.id} roomId={room.id} photo={photo} lang={lang}
-          onSaved={(saved) => set({ backendRoom: { ...room, photos: photos.map((p) => (p.id === saved.id ? saved : p)) } })} />
+          onSaved={() => {
+            // the backend ran the room scout again with the corners: the list now has each door and
+            // window on its real wall, so the screen takes the new list
+            getRoom(room.id).then((fresh) => set({ backendRoom: fresh, openingsDraft: fresh.openings }))
+              .catch((e) => setError(errorText(e, lang)));
+          }} />
           : <p className={s.small}>{t('photoMissing')}</p>}
       </div>
 
