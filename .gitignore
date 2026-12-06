@@ -7,6 +7,9 @@ data/catalog/models/*.glb
 .venv/
 .snap_tmp*
 
+data/models/*.pt
+
+
 # Catalog product images (from the team Drive / store URLs): large, not committed
 data/catalog/images/*
 !data/catalog/images/.gitkeep

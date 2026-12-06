@@ -7,11 +7,14 @@ import type { StepProps } from '../DesignFlow';
 import PlanView from '../PlanView';
 import { ITEMS, itemTotal, money, TOTAL } from '../state';
 import s from '../flow.module.css';
+// Screen 6 render tab (Basma)
+import RenderTab from './RenderTab';
 
 const RoomView3D = dynamic(() => import('../RoomView3D'), { ssr: false });
 
 /** Step 6 · the finished design: 3D, render, plan + the pieces. */
-export default function StepResult({ st, lang, openChat }: StepProps) {
+export default function StepResult(props: StepProps) {
+  const { st, lang, openChat } = props;
   const t = useTranslations('design');
   const c = useTranslations('common');
   const views = t.raw('views') as string[];
@@ -33,8 +36,10 @@ export default function StepResult({ st, lang, openChat }: StepProps) {
               <span className={s.viewerHint}>{t('drag')}</span>
             </>
           )}
-          {/* MOCK: the render route (Person 2) returns the real image of the user's room */}
-          {view === 1 && <img src="/landing/rooms/bedroom.webp" alt={t('renderAlt')} className={s.photoImg} />}
+          {/* Screen 6 render tab (Basma): real rooms show their own render; mock rooms keep the sample */}
+          {view === 1 && (st.backendRoom
+            ? <RenderTab {...props} />
+            : <img src="/landing/rooms/bedroom.webp" alt={t('renderAlt')} className={s.photoImg} />)}
           {view === 2 && (
             <div className={s.centerFill}><PlanView width={330} prayer={st.prayer} label={views[2]} /></div>
           )}

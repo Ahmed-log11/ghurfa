@@ -269,6 +269,18 @@ def model_kind(pid: str) -> str | None:
     return "box" if (MODELS_DIR / f"{pid}.box").exists() else "trellis"
 
 
+def trellis_used() -> int:
+    """How many products TRELLIS was already paid for: real models, plus tries that failed."""
+    if not MODELS_DIR.exists():
+        return 0
+    used = 0
+    for glb in MODELS_DIR.glob("*.glb"):
+        marker = glb.with_suffix(".box")
+        if not marker.exists() or marker.read_text() == "tried":
+            used += 1
+    return used
+
+
 def worth_trying_trellis(pid: str) -> bool:
     """True if a real model could still be made: no file yet, or a box for which TRELLIS was never tried."""
     marker = MODELS_DIR / f"{pid}.box"

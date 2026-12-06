@@ -25,6 +25,9 @@ export type Photo = {
   id: string;
   url: string;
   wall: Wall;
+  // Screen 2 (Basma): the photographed wall's 4 corners in pixels of the saved photo
+  // (top-left, top-right, bottom-right, bottom-left); null until the user taps them
+  corners?: [number, number][] | null;
 };
 
 export type Opening = {
@@ -42,7 +45,23 @@ export type Room = {
   room: RoomInfo;
   photos: Photo[];
   openings: Opening[];
+  // Screen 6 render tab (Basma): renders of the user's own room, oldest first
+  renders?: Render[];
 };
+
+// ---------- Screen 6 render tab (Basma) ----------
+
+/** backend/schemas/room.py Render. The image is read with photoImage-style auth (GET /renders/{id}/image). */
+export type Render = {
+  id: string;
+  url: string;
+  source_photo: string;
+  /** the checker agreed every product is in the picture */
+  verified: boolean;
+};
+
+/** POST /rooms/{id}/render answer. render = null when nothing could be rendered (see message). */
+export type RenderResponse = { render: Render | null; message: string };
 
 /** POST /rooms body. */
 export type CreateRoomRequest = RoomInfo & { lat: number; lng: number };
