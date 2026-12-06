@@ -188,3 +188,74 @@ export type EditResponse = {
 
 /** POST /rooms/{id}/edit/confirm answer: the room after the change (or unchanged on a no). */
 export type ConfirmResponse = { applied: boolean; room: Room };
+
+// ---------- Screen 7 (Shaden): shopping (backend/app/routes/shopping.py, docs/API.md "budget.suggestions") ----------
+
+/** One product on the list; identical pieces are one line with qty > 1. Prices and sizes are the catalog's. */
+export type ShoppingLine = {
+  product_id: string;
+  name: string;
+  /** backend Category (bed, wardrobe, nightstand, ...) */
+  category: string;
+  store: string;
+  qty: number;
+  /** positions in room.items */
+  item_indexes: number[];
+  unit_price_sar: number;
+  line_total_sar: number;
+  w_cm: number;
+  d_cm: number;
+  h_cm: number;
+  /** the product page at the store */
+  url: string;
+  image_file: string;
+  /** the store's photo ('' when the catalog has none) */
+  image_url: string;
+  /** the user's own piece: shown, not priced */
+  owned: boolean;
+};
+
+export type StoreGroup = { store: string; subtotal_sar: number; lines: ShoppingLine[] };
+
+/** backend/tools/budget.py Suggestion: one cheaper swap in the same style. */
+export type Suggestion = {
+  product_id: string;
+  item_indexes: number[];
+  category: string;
+  alternative_id: string;
+  alternative_name: string;
+  alternative_url: string;
+  alternative_image_url: string;
+  /** one current product */
+  price_sar: number;
+  /** one alternative */
+  alternative_price_sar: number;
+  /** for all item_indexes together */
+  saving_sar: number;
+  shared_styles: StyleTag[];
+  /** 'smaller': no bigger than the current piece; 'solver': bigger, the layout was re-checked */
+  fit: 'smaller' | 'solver';
+  /** English, from the backend */
+  reason: string;
+};
+
+/** GET /rooms/{id}/shopping answer. Suggestions are filled only at 90% of the budget or over. */
+export type ShoppingList = {
+  room_id: string;
+  /** to buy, grouped by store, biggest subtotal first */
+  stores: StoreGroup[];
+  /** kept pieces (intake.keep_items): not counted in the total */
+  owned: ShoppingLine[];
+  total_sar: number;
+  limit_sar: number | null;
+  /** limit - total; negative when over budget */
+  remaining_sar: number | null;
+  within_budget: boolean | null;
+  suggestions: Suggestion[];
+};
+
+/** POST /rooms/{id}/shopping/swap body. */
+export type SwapRequest = { product_id: string; alternative_id: string };
+
+/** POST /rooms/{id}/shopping/swap answer: the swap is saved; the new list comes back. */
+export type SwapResponse = { fit: 'smaller' | 'solver'; saving_sar: number; shopping: ShoppingList };

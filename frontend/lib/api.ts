@@ -18,6 +18,8 @@ import type { DesignEvent, DoneEvent, StepEvent } from './room';
 import type { Opening, Photo, RenderResponse } from './room';
 // Screens 3 and 6 (Raghad)
 import type { ConfirmResponse, EditResponse, IntakeAnswers, IntakeResponse } from './room';
+// Screen 7 (Shaden)
+import type { ShoppingList, SwapRequest, SwapResponse } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -374,3 +376,20 @@ export function confirmEdit(id: string, accept: boolean): Promise<ConfirmRespons
 
 /** GET /products/{id}/model: a .glb at the catalog size (metres, centred, on the floor). No sign-in. */
 export const productModelUrl = (productId: string) => `${API_URL}/products/${encodeURIComponent(productId)}/model`;
+
+// ---------- Screen 7 (Shaden): shopping (docs/API.md "Design": /rooms/{id}/shopping) ----------
+
+/** GET /rooms/{id}/shopping → the priced list grouped by store, with cheaper swaps near the budget. */
+export function getShopping(id: string, signal?: AbortSignal): Promise<ShoppingList> {
+  return api<ShoppingList>(`/rooms/${encodeURIComponent(id)}/shopping`, { signal });
+}
+
+/**
+ * POST /rooms/{id}/shopping/swap → saved right away (the click is the confirmation).
+ * ApiError 'no_fit' (409): the alternative does not fit the layout; 'invalid_request' (422):
+ * the swap breaks a rule (other style, not cheaper, a piece the user owns...).
+ */
+export function swapProduct(id: string, productId: string, alternativeId: string): Promise<SwapResponse> {
+  const body: SwapRequest = { product_id: productId, alternative_id: alternativeId };
+  return api<SwapResponse>(`/rooms/${encodeURIComponent(id)}/shopping/swap`, { method: 'POST', body });
+}
