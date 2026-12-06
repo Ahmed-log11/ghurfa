@@ -5,6 +5,8 @@ import { useTranslations } from 'next-intl';
 import AssistantFab from '@/components/app/AssistantFab';
 import { useLang } from '@/components/app/useLang';
 import { ApiError, createRoom, errorText, getRoom, uploadPhotos } from '@/lib/api';
+// Assist (Ahmed)
+import type { AssistScreen } from '@/lib/api';
 import { initialState, isMockRoom, ROOM_TYPES, stateFromRoom, TYPE_NAMES, WALLS, type FlowState } from './state';
 import StepRoom from './steps/StepRoom';
 import StepOpenings from './steps/StepOpenings';
@@ -28,6 +30,9 @@ const SHAPES_DESIGN = (n: number) => n <= 4;
 
 // Only used for the qibla direction (POST /rooms). Riyadh for now; later: ask the browser for the location.
 const RIYADH = { lat: 24.7136, lng: 46.6753 };
+
+// Assist (Ahmed): step n → the stable screen key sent to POST /assist.
+const STEP_SCREENS: AssistScreen[] = ['setup', 'openings', 'questions', 'taste', 'work', 'result', 'shopping'];
 
 /** Width and length: backend RoomInfo limits. Height: frontend only (the backend needs > 0). */
 const DIM_RANGES: [number, number][] = [[150, 1500], [150, 1500], [200, 600]];
@@ -267,7 +272,7 @@ export default function DesignFlow() {
         />
       )}
 
-      <AssistantFab context={labels[st.step - 1]} open={chat} onOpenChange={setChat} />
+      <AssistantFab context={labels[st.step - 1]} screen={STEP_SCREENS[st.step - 1]} roomId={st.backendRoom?.id} open={chat} onOpenChange={setChat} />
     </div>
   );
 }

@@ -282,6 +282,17 @@ export async function runDesign(
   throw new ApiError(0, 'unknown', 'The design stream ended without a done event');
 }
 
+// ---------- Assist (Ahmed): side assistant (docs/API.md "Assist") ----------
+
+/** Stable screen keys sent to /assist (backend/app/routes/assist.py SCREENS). */
+export type AssistScreen = 'setup' | 'openings' | 'questions' | 'taste' | 'work' | 'result' | 'shopping' | 'profile';
+
+/** POST /assist → the reply. Read-only help: it never changes the design. */
+export async function assist(body: { screen: AssistScreen; message: string; room_id?: string }): Promise<string> {
+  const res = await api<{ reply: string }>('/assist', { method: 'POST', body });
+  return res.reply;
+}
+
 /** Revoke the token on the server (best effort), then forget it here. */
 export async function signOut(): Promise<void> {
   try {

@@ -122,7 +122,7 @@ export default function Profile() {
         </section>
       </main>
 
-      <AssistantFab context={t('screen')} />
+      <AssistantFab context={t('screen')} screen="profile" />
     </div>
   );
 }

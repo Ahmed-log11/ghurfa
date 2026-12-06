@@ -493,7 +493,8 @@ _ROOM_WORDS = (
     "تصميم", "صورة", "صور", "جدار", "باب", "شباك", "نافذة", "مكيف", "مقاس", "قياس", "متر",
     "لون", "ألوان", "الوان", "ستايل", "ذوق", "ميزانية", "سعر", "أرخص", "ارخص", "تسوق", "منتج",
 )
-_WORD_RX = re.compile(r"[A-Za-z]+|[؀-ۿ]+")
+# Arabic letters and diacritics only (ء..ٟ, ٱ..ۓ): Arabic punctuation (؟ ، ؛) splits words.
+_WORD_RX = re.compile(r"[A-Za-z]+|[ء-ٟٱ-ۓ]+")
 
 
 @dataclass(frozen=True)

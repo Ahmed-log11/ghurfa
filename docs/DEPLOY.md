@@ -106,6 +106,7 @@ the browser.
 | `GHURFA_CATALOG` | No | Unset = `data/catalog/products.csv` | `tools/catalog.py` |
 | `GHURFA_UPLOADS_DIR` | No | Set in the Dockerfile to `/app/data/uploads`; mount the volume there | `nodes/room_scout.py` |
 | `GHURFA_VISION_MODEL` | Recommended | `anthropic:claude-sonnet-5-5` (needs `ANTHROPIC_API_KEY`). Unset = CLIP only, no style reading (5.8) | `ml/taste/style_dna.py` |
+| `GHURFA_ASSIST_MODEL` | No | `anthropic:claude-sonnet-5-5` (default; needs `ANTHROPIC_API_KEY`). No key = canned replies per screen | `app/routes/assist.py` |
 | `GHURFA_YOLO_WEIGHTS` | No | **Leave unset** (see 5.7) | `nodes/room_scout.py` |
 | `RAILWAY_DOCKERFILE_PATH` | Railway only | `backend/Dockerfile` | Railway build |
 | `PORT` | Set by the host | Do not set it yourself | Dockerfile `CMD` |
