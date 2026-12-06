@@ -760,3 +760,20 @@ def test_fallback_keeps_a_clashing_piece_when_the_match_costs_too_much(room, tmp
     no_wood = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": []})})
     p, _ = fallback_picks(no_wood)   # no liked wood tone, so only the price guard decides
     assert "p_3001" not in ids_of(p, "nightstand")
+
+
+def test_single_bed_for_a_couple_is_rejected(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "bed", 90, 190, 900, "modern_najdi", room_type="bedroom")])
+    single = [{"product_id": "p_3001", "reason": "Compact bed"}] + [p for p in GOOD if p["product_id"] != "p_0001"]
+    check = check_selection(room, picks(single))   # the sample room is for a couple
+    assert not check.ok and any("bed too narrow for couple" in p for p in check.problems), check.problems
+
+
+def test_fit_request_never_offers_a_single_bed_to_a_couple(room, tmp_path, monkeypatch):
+    mock_plus(tmp_path, [row("p_3001", "bed", 90, 190, 900, "modern_najdi", room_type="bedroom"),
+                         row("p_3002", "bed", 140, 190, 1500, "modern_najdi", room_type="bedroom")])
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: {"fits": False, "failed": ["x"], "room": {}})
+    ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=150, max_d_cm=200))
+    assert ans.product_id == "p_3002"
+    narrow = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=120, max_d_cm=200))
+    assert narrow.product_id is None   # no double bed fits: say so (the Coordinator decides what gives way)

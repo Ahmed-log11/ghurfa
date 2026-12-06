@@ -537,3 +537,23 @@ def test_score_parts_combine():
     assert ScoreParts(taste=0.8).combine() == 0.8
     assert ScoreParts(taste=0.8, clip=0.4).combine() == 0.6
     assert ScoreParts(taste=0.8, clip=0.4, tone=1.0).combine() == round(0.75 * 0.6 + 0.25, 4)
+
+
+@pytest.mark.parametrize("users, min_width", [
+    ("couple", 140), ("me", 90), ("me,couple", 140), ("couple,kids", 140), (" Couple ", 140),
+    ("kids", None), ("guests", None), ("", None), (None, None),
+])
+def test_bed_min_width_by_users(room, users, min_width):
+    r = room.model_copy(update={"intake": room.intake.model_copy(update={"users": users})})
+    assert matching.bed_min_width(r) == min_width
+
+
+def test_single_beds_are_left_out_for_a_couple(room, tmp_path):
+    write_catalog(tmp_path, [row("p_0001", "bed", 90, 190, 900, room_type="bedroom"),
+                             row("p_0002", "bed", 140, 190, 1500, room_type="bedroom")])
+    couple = room.model_copy(update={"intake": room.intake.model_copy(update={"users": "couple"})})
+    res = match(couple, "bed")
+    assert ids(res) == ["p_0002"] and res.dropped.fits == 1
+    assert any("narrower than 140 cm" in n for n in res.notes)
+    kids = room.model_copy(update={"intake": room.intake.model_copy(update={"users": "kids"})})
+    assert ids(match(kids, "bed")) == ["p_0001", "p_0002"]
