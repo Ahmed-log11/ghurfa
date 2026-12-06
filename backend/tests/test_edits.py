@@ -231,6 +231,31 @@ def test_edit_then_confirm(client):
     assert not any(i.category == "lighting" for i in saved.items) and saved.checks.all_rules_pass
 
 
+def test_confirmed_edit_updates_the_total(client, monkeypatch):
+    """After a confirmed edit, budget.total_sar is priced again (it was left at the old total).
+    The sample room's ids are not in products.csv, so a stand-in prices it from the items."""
+    from backend.app import store
+    from backend.app.routes import design
+    from backend.schemas.room import Budget
+
+    class Report:
+        def __init__(self, room):
+            self.total = sum(i.price_sar for i in room.items)
+
+        def to_budget(self):
+            return Budget(total_sar=self.total, limit_sar=15000)
+
+    monkeypatch.setattr(design, "budget_report", lambda room, **kw: Report(room))
+    before = store.get_room("room_01").budget.total_sar
+    client.post("/api/rooms/room_01/edit", json={"message": "remove the lamp"})
+    r = client.post("/api/rooms/room_01/edit/confirm", json={"accept": True})
+    assert r.status_code == 200 and r.json()["applied"]
+    saved = store.get_room("room_01")
+    assert saved.budget.total_sar == pytest.approx(sum(i.price_sar for i in saved.items))
+    assert saved.budget.total_sar < before
+    assert r.json()["room"]["budget"]["total_sar"] == pytest.approx(saved.budget.total_sar)
+
+
 def test_declined_edit_changes_nothing(client):
     from backend.app import store
 

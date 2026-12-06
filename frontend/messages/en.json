@@ -344,7 +344,26 @@
     "renderMake": "Make a realistic photo",
     "renderAgain": "Make a new photo",
     "renderMaking": "Making the photo… up to a minute",
-    "renderUnchecked": "Not every piece could be checked in this photo."
+    "renderUnchecked": "Not every piece could be checked in this photo.",
+    "noPieces": "No pieces yet. Go back to step 5 to run the design.",
+    "swapAsk": "Swap the {piece} for another one",
+    "categories": {
+      "bed": "Bed", "wardrobe": "Wardrobe", "nightstand": "Nightstand", "sofa": "Sofa", "table": "Table",
+      "rug": "Rug", "lighting": "Lamp", "decor": "Decor", "desk_chair": "Desk chair", "prayer_mat": "Prayer mat",
+      "tv_unit": "TV unit", "desk": "Desk"
+    },
+    "editTitle": "Change the design",
+    "editSafe": "Nothing changes until you confirm.",
+    "editHello": "Tell me what to change, for example: a cheaper sofa, or move the bed to the window wall.",
+    "editPlaceholder": "Write your change…",
+    "editSend": "Send",
+    "editTyping": "…",
+    "editPending": "Proposed change. Apply it?",
+    "editApply": "Apply",
+    "editKeep": "Keep as is",
+    "editApplied": "Done. The design is updated.",
+    "editDropped": "OK, nothing changed.",
+    "editOps": { "add": "Add", "remove": "Remove", "move": "Move", "rotate": "Rotate", "swap": "Swap" }
   },
   "auth": {
     "signIn": "Sign in",

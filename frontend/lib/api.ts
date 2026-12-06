@@ -16,6 +16,8 @@ import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
 import type { DesignEvent, DoneEvent, StepEvent } from './room';
 // Screen 2 and screen 6 render tab (Basma)
 import type { Opening, Photo, RenderResponse } from './room';
+// Screens 3 and 6 (Raghad)
+import type { ConfirmResponse, EditResponse, IntakeAnswers, IntakeResponse } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -352,3 +354,23 @@ export async function signOut(): Promise<void> {
     setToken(null);
   }
 }
+
+// ---------- Screens 3 and 6 (Raghad): intake, edits, 3D models ----------
+
+/** POST /rooms/{id}/intake → the saved intake and the questions still unanswered. */
+export function saveIntake(id: string, body: IntakeAnswers): Promise<IntakeResponse> {
+  return api<IntakeResponse>(`/rooms/${encodeURIComponent(id)}/intake`, { method: 'POST', body });
+}
+
+/** POST /rooms/{id}/edit: one chat message. Nothing changes until confirmEdit (or a "yes" message). */
+export function sendEdit(id: string, message: string): Promise<EditResponse> {
+  return api<EditResponse>(`/rooms/${encodeURIComponent(id)}/edit`, { method: 'POST', body: { message } });
+}
+
+/** POST /rooms/{id}/edit/confirm: the user's yes (accept) or no to the change waiting. */
+export function confirmEdit(id: string, accept: boolean): Promise<ConfirmResponse> {
+  return api<ConfirmResponse>(`/rooms/${encodeURIComponent(id)}/edit/confirm`, { method: 'POST', body: { accept } });
+}
+
+/** GET /products/{id}/model: a .glb at the catalog size (metres, centred, on the floor). No sign-in. */
+export const productModelUrl = (productId: string) => `${API_URL}/products/${encodeURIComponent(productId)}/model`;

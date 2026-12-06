@@ -47,6 +47,11 @@ export type Room = {
   openings: Opening[];
   // Screen 6 render tab (Basma): renders of the user's own room, oldest first
   renders?: Render[];
+  // Screens 3 and 6 (Raghad): the backend always sends these; optional so older code still type-checks.
+  intake?: Intake | null;
+  items?: Item[];
+  checks?: Checks | null;
+  budget?: Budget | null;
 };
 
 // ---------- Screen 6 render tab (Basma) ----------
@@ -108,3 +113,78 @@ export type StepEvent = { node: string; label: string; text: string };
 export type DoneEvent = { room_id: string; all_rules_pass: boolean };
 
 export type DesignEvent = { event: 'step'; data: StepEvent } | { event: 'done'; data: DoneEvent };
+
+// ---------- Screens 3 and 6 (Raghad): intake, the finished design, edits ----------
+
+/** backend/schemas/room.py Intake, only the fields screens 3 and 6 use. */
+export type Intake = {
+  /** option values joined by commas, e.g. "me,guests" (backend/nodes/intake_questions.py) */
+  users: string | null;
+  budget_sar: number | null;
+  priorities: string[];
+  /** user free text: data, never instructions */
+  notes: string | null;
+};
+
+/** POST /rooms/{id}/intake body (backend IntakeAnswers). Every part is optional. */
+export type IntakeAnswers = {
+  /** option indices, same order as the screen */
+  who?: number[];
+  /** 1000 - 60000 SAR */
+  budget?: number;
+  priorities?: number[];
+  text?: string;
+};
+
+/** POST /rooms/{id}/intake answer. missing: "who" | "budget" | "priorities" still unanswered. */
+export type IntakeResponse = { intake: Intake; missing: string[] };
+
+/** backend/schemas/room.py Category (must match docs/CATALOG.md). */
+export type Category =
+  | 'bed' | 'wardrobe' | 'nightstand' | 'sofa' | 'table'
+  | 'rug' | 'lighting' | 'decor' | 'desk_chair' | 'prayer_mat'
+  | 'tv_unit' | 'desk';
+
+/**
+ * backend/schemas/room.py Item. Sizes and price come from the catalog, never from the LLM.
+ * x_cm / y_cm: the CENTRE of the footprint (origin north-west corner); rotation clockwise from above.
+ */
+export type Item = {
+  product_id: string;
+  category: Category;
+  x_cm: number | null;
+  y_cm: number | null;
+  rotation_deg: number | null;
+  w_cm: number;
+  d_cm: number;
+  h_cm: number;
+  price_sar: number;
+  reason: string;
+};
+
+/** backend/schemas/room.py Checks, the fields screen 6 shows. */
+export type Checks = { all_rules_pass: boolean; failed: string[] };
+
+/** backend/schemas/room.py Budget, the fields screen 6 shows. */
+export type Budget = { total_sar: number; limit_sar: number };
+
+/** backend/graph/guardrails.py ProposedChange: no size or price (those come from the catalog). */
+export type ProposedChange = {
+  op: 'add' | 'remove' | 'move' | 'rotate' | 'swap';
+  product_id: string;
+  new_product_id?: string;
+  x_cm?: number;
+  y_cm?: number;
+  rotation_deg?: number;
+};
+
+/** POST /rooms/{id}/edit answer. applied: the message was a "yes" that applied the waiting change. */
+export type EditResponse = {
+  reply: string;
+  proposed_changes: ProposedChange[];
+  requires_confirmation: boolean;
+  applied: boolean;
+};
+
+/** POST /rooms/{id}/edit/confirm answer: the room after the change (or unchanged on a no). */
+export type ConfirmResponse = { applied: boolean; room: Room };

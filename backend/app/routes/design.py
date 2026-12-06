@@ -37,6 +37,8 @@ from backend.nodes.coordinator_agent import get_llm, handle_message
 from backend.nodes.intake_questions import IntakeAnswers, apply_intake, missing
 from backend.schemas.api import ErrorResponse, User
 from backend.schemas.room import Intake, Room
+from backend.tools.budget import PriceMismatchError, budget_report
+from backend.tools.catalog import CatalogError
 from backend.tools.edits import ApplyError, apply_changes
 
 router = APIRouter(prefix="/rooms/{room_id}", tags=["design"])
@@ -177,7 +179,20 @@ def _resolve(room_id: str, room: Room, accept: bool) -> Room:
         new = apply_changes(room, changes)
     except (ApplyError, ValueError) as exc:  # the room changed since the proposal
         raise ApiError(422, "invalid_request", f"The change no longer fits this room: {exc}") from None
-    return store.save_room(new)
+    return store.save_room(_with_budget(new))
+
+
+def _with_budget(room: Room) -> Room:
+    """The pieces changed, so the old total is wrong: price the room again with Shaden's
+    budget_report, written as the budget node (it owns `budget`), like the shopping swap route."""
+    from backend.nodes.budget import MAX_SUGGESTIONS
+
+    try:
+        report = budget_report(room, max_suggestions=MAX_SUGGESTIONS, check_fit=False)
+    except (PriceMismatchError, KeyError, CatalogError) as exc:  # keep the edit, skip the total
+        log.warning("room %s: could not price the edited room: %s", room.id, exc)
+        return room
+    return update_room(room, "budget", budget=report.to_budget())
 
 
 @router.post("/edit/confirm", response_model=ConfirmResponse, responses=_ERRORS)
