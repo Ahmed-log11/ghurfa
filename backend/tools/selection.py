@@ -412,7 +412,8 @@ class FitRequestIn(BaseModel):
 
 class FitAnswer(BaseModel):
     item_index: int
-    product_id: str | None       # the replacement that passed the Solver, if any
+    product_id: str | None       # the replacement, if any product fits the free space
+    solver_ok: bool = False      # True: try_product passed every rule with it
     checked: list[str]           # ids tried with the Solver, in order
     failed_rules: dict[str, list[str]]
     message: str
@@ -427,9 +428,15 @@ def _within(p: Product, w: float | None, d: float | None, along_wall: bool) -> b
 
 
 def answer_fit_request(room: Room, req: FitRequestIn, catalog: Catalog | None = None,
-                       max_checks: int = MAX_FIT_CHECKS) -> FitAnswer:
+                       max_checks: int = MAX_FIT_CHECKS, check_with_solver: bool = True) -> FitAnswer:
     """Find a real product within the free space the Solver reported, same style as the
-    current one, and confirm it with try_product. Size and price stay the catalog's."""
+    current one (then by taste), and confirm it with try_product. Size and price stay the
+    catalog's.
+
+    try_product passes only when the whole room passes, so it can't confirm one piece while
+    another piece still does not fit. When none of the checked products passes (or
+    check_with_solver is False, for several requests at once), the best product within the
+    free space is still returned (solver_ok False): the next Solver run decides."""
     catalog = catalog or get_catalog()
     if req.item_index >= len(room.items):
         raise ValueError(f"no item {req.item_index} in this room")
@@ -447,21 +454,26 @@ def answer_fit_request(room: Room, req: FitRequestIn, catalog: Catalog | None = 
     ref = current.price_sar if current else 0
     pool.sort(key=lambda p: (-taste_score(p.style_tags, room.style_dna), abs(p.price_sar - ref)))
 
+    if not pool:
+        return FitAnswer(item_index=req.item_index, product_id=None, checked=[], failed_rules={},
+                         message="no product of this category fits the free space")
     checked, failed = [], {}
     data = room.model_dump(by_alias=True)
-    for p in pool[:max_checks]:
+    for p in (pool[:max_checks] if check_with_solver else []):
         product = {"product_id": p.product_id, "category": p.category, "w_cm": p.width_cm,
                    "d_cm": p.depth_cm, "h_cm": p.height_cm, "price_sar": p.price_sar}
         out = try_product(data, product, replace_index=req.item_index)
         checked.append(p.product_id)
         if out["fits"]:
-            return FitAnswer(item_index=req.item_index, product_id=p.product_id, checked=checked,
-                             failed_rules=failed, message=f"{p.name} fits")
+            return FitAnswer(item_index=req.item_index, product_id=p.product_id, solver_ok=True,
+                             checked=checked, failed_rules=failed, message=f"{p.name} fits")
         failed[p.product_id] = list(out["failed"])
-    msg = ("no product of this category fits the free space" if not pool
-           else f"none of the {len(checked)} closest products passes the layout rules")
-    return FitAnswer(item_index=req.item_index, product_id=None, checked=checked,
-                     failed_rules=failed, message=msg)
+    best = pool[0]
+    why = (f"none of the {len(checked)} closest passes every rule yet" if checked
+           else "not checked alone (other pieces change too)")
+    return FitAnswer(item_index=req.item_index, product_id=best.product_id, solver_ok=False,
+                     checked=checked, failed_rules=failed,
+                     message=f"{best.name} fits the free space; {why}: the next layout decides")
 
 
 # ---------------------------------------------------------------------------
@@ -505,7 +517,8 @@ def submit_selection(args: SubmitSelectionIn) -> SelectionCheck:
 @tool(
     name="find_fitting_replacement",
     description=("For a Solver 'does not fit' request: a real product of the same category within the "
-                 "free space, same style when possible, confirmed by re-solving the room."),
+                 "free space, same style when possible, checked by re-solving the room "
+                 "(solver_ok false: it fits the space but the room does not pass every rule yet)."),
     input=FitRequestIn,
     output=FitAnswer,
 )

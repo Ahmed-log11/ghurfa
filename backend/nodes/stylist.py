@@ -22,7 +22,8 @@ How it works (team decision: a real tool-calling agent, with guardrails and a co
 
 Graph state it uses besides the Room:
 - fit_requests (from the Solver): when present, the Stylist only swaps those items for real
-  products that fit (answer_fit_request, checked with try_product), then clears the list.
+  products that fit the free space (answer_fit_request), then clears the list. One request:
+  checked with try_product first. Several: all swapped together, the next Solver run checks.
 - questions: when the Style DNA mixes clashing styles and intake.style_lead is not set, it asks
   which style should lead (answer saved to intake.style_lead) and picks with the top style meanwhile.
   Once answered, picking uses lead_style(...); the Room's style_dna itself is never changed.
@@ -110,11 +111,12 @@ def answer_fit_requests(state: GraphState) -> dict:
     events = [step(NODE, LABEL, fit(f"Finding smaller pieces for {len(state['fit_requests'])} spot(s)."))]
     items = list(room.items)
     catalog = get_catalog()
+    single = len(state["fit_requests"]) == 1
     with room_context(room):
         for raw in state["fit_requests"]:
             try:
                 req = FitRequestIn.model_validate(raw)
-                ans = answer_fit_request(room, req)
+                ans = answer_fit_request(room, req, check_with_solver=single)
             except (ValidationError, ValueError, KeyError) as e:
                 log.warning("fit request skipped: %s (%s)", raw, e)
                 events.append(step(NODE, LABEL, fit(f"Could not use a fit request: {e}")))
