@@ -451,6 +451,9 @@ def answer_fit_request(room: Room, req: FitRequestIn, catalog: Catalog | None = 
     res = match(room, req.category, exclude_ids=[cur_item.product_id], limit=50, catalog=catalog)
     pool = [catalog.get(c.product_id) for c in res.candidates]
     pool = [p for p in pool if _within(p, req.max_w_cm, req.max_d_cm, req.along_wall)]
+    # A smaller piece: less floor than the one that did not fit, or the next try fails the same way.
+    area = cur_item.w_cm * cur_item.d_cm
+    pool = [p for p in pool if p.width_cm * p.depth_cm < area]
     same = [p for p in pool if styles & set(p.style_tags)]
     pool = same or pool  # same style first; any style if none is left
     ref = current.price_sar if current else 0

@@ -777,3 +777,12 @@ def test_fit_request_never_offers_a_single_bed_to_a_couple(room, tmp_path, monke
     assert ans.product_id == "p_3002"
     narrow = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=120, max_d_cm=200))
     assert narrow.product_id is None   # no double bed fits: say so (the Coordinator decides what gives way)
+
+
+def test_fit_request_only_offers_smaller_pieces(room, tmp_path, monkeypatch):
+    """The same space asked for again: a same-size bed would fail the same way."""
+    mock_plus(tmp_path, [row("p_3001", "bed", 168, 212, 2500, "modern_najdi", room_type="bedroom"),   # same size as p_0001
+                         row("p_3002", "bed", 160, 200, 2000, "modern_najdi", room_type="bedroom")])
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: {"fits": False, "failed": ["x"], "room": {}})
+    ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=200, max_d_cm=220))
+    assert ans.product_id == "p_3002"
