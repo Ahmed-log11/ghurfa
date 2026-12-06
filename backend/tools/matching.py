@@ -165,6 +165,17 @@ RUG_MIN_SIDE_CM = 140      # shorter side
 RUG_MIN_FLOOR_SHARE = 0.10  # of the room's floor area
 
 
+# Bed width for who sleeps there (intake.users: "me", "couple", "kids", "guests", comma-joined).
+BED_MIN_WIDTH_CM = {"couple": 140, "me": 90}
+
+
+def bed_min_width(room: Room) -> float | None:
+    """Narrowest bed for this room's users: a couple needs a double, one adult a single."""
+    users = {u.strip() for u in ((room.intake.users if room.intake else None) or "").lower().split(",")}
+    widths = [BED_MIN_WIDTH_CM[u] for u in users if u in BED_MIN_WIDTH_CM]
+    return max(widths) if widths else None
+
+
 def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
     floor = room.room.width_cm * room.room.length_cm
     return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
@@ -303,6 +314,9 @@ def match(
     elif not limits["limits"][category]["options"]:
         notes.append(f"no free space left for any {category}")
 
+    min_bed = bed_min_width(room) if category == "bed" else None
+    if min_bed:
+        notes.append(f"beds narrower than {min_bed:g} cm are left out for these users (counted as fits)")
     if category == "rug":
         notes.append(f"rugs shorter than {RUG_MIN_SIDE_CM} cm on a side or under "
                      f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor are left out (counted as fits)")
@@ -315,6 +329,8 @@ def match(
         elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
         elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+            dropped["fits"] += 1
+        elif min_bed and min(p.width_cm, p.depth_cm) < min_bed:  # some rows store length as width
             dropped["fits"] += 1
         elif max_price_sar is not None and p.price_sar > max_price_sar:
             dropped["price"] += 1
