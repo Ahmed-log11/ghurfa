@@ -377,7 +377,8 @@
     "placeholder": "Ask anything…",
     "send": "Send",
     "hello": "Hi! I am with you on every step. Ask me anything.",
-    "pending": "Replies show up here once the assistant is wired to /assist."
+    "pending": "Replies show up here once the assistant is wired to /assist.",
+    "typing": "…"
   },
   "errors": {
     "invalid_dimensions": "The room size is out of range.",
