@@ -7,6 +7,8 @@ import { useLang } from '@/components/app/useLang';
 import { ApiError, createRoom, errorText, getRoom, uploadPhotos } from '@/lib/api';
 // Assist (Ahmed)
 import type { AssistScreen } from '@/lib/api';
+// Screen 3 (Raghad)
+import { saveIntake } from '@/lib/api';
 import { initialState, isMockRoom, ROOM_TYPES, stateFromRoom, TYPE_NAMES, WALLS, type FlowState } from './state';
 import StepRoom from './steps/StepRoom';
 import StepOpenings from './steps/StepOpenings';
@@ -142,6 +144,14 @@ export default function DesignFlow() {
     return true;
   };
 
+  // Screen 3 (Raghad)
+  /** Step 3 → backend: save the taps (option indices + budget). Throws ApiError. */
+  const saveStep3 = async (): Promise<void> => {
+    const room = st.backendRoom!;
+    const res = await saveIntake(room.id, { who: st.who, budget: st.budget, priorities: st.prios });
+    set({ backendRoom: { ...room, intake: res.intake } });
+  };
+
   const next = async () => {
     if (busy) return;
     if (st.step >= 7) { window.location.assign('/profile#rooms'); return; }
@@ -159,6 +169,19 @@ export default function DesignFlow() {
       setWarning(null);
       try {
         if (!(await saveStep1())) return;
+      } catch (e) {
+        setError(errorText(e, lang));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    // Screen 3 (Raghad): same busy / error handling as step 1.
+    if (st.step === 3 && st.backendRoom) {
+      setBusy(true);
+      setError(null);
+      try {
+        await saveStep3();
       } catch (e) {
         setError(errorText(e, lang));
         return;
