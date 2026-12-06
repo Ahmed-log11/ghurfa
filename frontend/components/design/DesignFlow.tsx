@@ -1,9 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useTranslations } from 'next-intl';
 import AssistantFab from '@/components/app/AssistantFab';
 import { useLang } from '@/components/app/useLang';
-import { COPY } from './copy';
 import { initialState, type FlowState } from './state';
 import StepRoom from './steps/StepRoom';
 import StepOpenings from './steps/StepOpenings';
@@ -18,20 +18,18 @@ import s from './flow.module.css';
 export type StepProps = {
   st: FlowState;
   set: (patch: Partial<FlowState>) => void;
-  t: (typeof COPY)['ar'];
   lang: 'ar' | 'en';
   openChat: () => void;
 };
-
-const AR_DIGITS = '٠١٢٣٤٥٦٧٨٩';
-const num = (n: number, lang: 'ar' | 'en') => (lang === 'ar' ? String(n).replace(/\d/g, (d) => AR_DIGITS[+d]) : String(n));
 
 /** Steps 1–4 shape the design; once it exists, editing them rebuilds it. */
 const SHAPES_DESIGN = (n: number) => n <= 4;
 
 export default function DesignFlow() {
   const { lang, dir, toggle } = useLang();
-  const t = COPY[lang];
+  const t = useTranslations('design');
+  const c = useTranslations('common');
+  const labels = t.raw('labels') as string[];
   const [st, setSt] = useState<FlowState | null>(null);
   const [pending, setPending] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -67,10 +65,10 @@ export default function DesignFlow() {
   const validate = (): string | null => {
     if (st.view) return null;
     if (st.step === 1) {
-      if (st.dims.some((d) => !(d >= 100 && d <= 2000))) return t.dimsError;
-      if (st.photos.length < 2) return t.photosError;
+      if (st.dims.some((d) => !(d >= 100 && d <= 2000))) return t('dimsError');
+      if (st.photos.length < 2) return t('photosError');
     }
-    if (st.step === 2 && st.openings.some((o) => !o.confirmed)) return t.openingsError;
+    if (st.step === 2 && st.openings.some((o) => !o.confirmed)) return t('openingsError');
     return null;
   };
 
@@ -91,7 +89,7 @@ export default function DesignFlow() {
 
   const back = () => goTo(st.step - 1);
 
-  const props: StepProps = { st, set, t, lang, openChat: () => setChat(true) };
+  const props: StepProps = { st, set, lang, openChat: () => setChat(true) };
 
   return (
     <div className={s.page} dir={dir} lang={lang}>
@@ -101,15 +99,15 @@ export default function DesignFlow() {
           <a href="/profile#rooms" className={s.roomName}>{st.name[lang]}</a>
         </div>
         <div className={s.headEnd}>
-          <span className={s.saved}><span className={s.savedDot} aria-hidden="true" />{t.saved}</span>
-          <button type="button" className={s.ghostBtn} onClick={toggle}>{t.langBtn}</button>
-          <a href="/profile#account" className={s.avatar} aria-label={t.account}>أ</a>
+          <span className={s.saved}><span className={s.savedDot} aria-hidden="true" />{t('saved')}</span>
+          <button type="button" className={s.ghostBtn} onClick={toggle}>{c('langBtn')}</button>
+          <a href="/profile#account" className={s.avatar} aria-label={c('account')}>أ</a>
         </div>
       </header>
 
       <div className={s.body}>
-        <nav aria-label={t.stepsLabel} className={s.rail}>
-          {t.labels.map((label, i) => {
+        <nav aria-label={t('stepsLabel')} className={s.rail}>
+          {labels.map((label, i) => {
             const n = i + 1;
             const cur = n === st.step;
             const locked = n > st.reached;
@@ -125,7 +123,7 @@ export default function DesignFlow() {
               >
                 <span className={s.railDash} />
                 <span className={s.railText}>
-                  <span className={s.railNum}>{num(0, lang)}{num(n, lang)}</span>
+                  <span className={s.railNum}>{String(n).padStart(2, '0')}</span>
                   <span className={s.railLabel}>{label}</span>
                 </span>
               </button>
@@ -136,15 +134,15 @@ export default function DesignFlow() {
         <main className={s.main}>
           {st.view && designed && SHAPES_DESIGN(st.step) && (
             <div className={s.viewBanner}>
-              <span>{t.viewBanner}</span>
-              <button type="button" className={s.goldBtn} onClick={() => setPending(st.step)}>{t.rbEdit}</button>
+              <span>{t('viewBanner')}</span>
+              <button type="button" className={s.goldBtn} onClick={() => setPending(st.step)}>{t('rbEdit')}</button>
             </div>
           )}
 
           <div className={s.intro}>
-            <p className={s.eyebrow}>{t.step} {num(st.step, lang)} {t.of} {num(7, lang)}</p>
-            <h1 className={s.h1}>{t.titles[st.step - 1]}</h1>
-            <p className={s.sub}>{t.subs[st.step - 1]}</p>
+            <p className={s.eyebrow}>{t('stepOf', { step: st.step, total: 7 })}</p>
+            <h1 className={s.h1}>{(t.raw('titles') as string[])[st.step - 1]}</h1>
+            <p className={s.sub}>{(t.raw('subs') as string[])[st.step - 1]}</p>
           </div>
 
           <fieldset className={s.stepBody} disabled={st.view && SHAPES_DESIGN(st.step)}>
@@ -160,9 +158,9 @@ export default function DesignFlow() {
           {error && <p className={s.error} role="alert">{error}</p>}
 
           <div className={s.actions}>
-            <button type="button" className={s.backBtn} onClick={back} disabled={st.step === 1}>{t.back}</button>
+            <button type="button" className={s.backBtn} onClick={back} disabled={st.step === 1}>{t('back')}</button>
             {!(st.step === 5 && st.work < 5) && (
-              <button type="button" className={s.nextBtn} onClick={next}>{st.step === 7 ? t.finish : t.next}</button>
+              <button type="button" className={s.nextBtn} onClick={next}>{st.step === 7 ? t('finish') : t('next')}</button>
             )}
           </div>
         </main>
@@ -170,8 +168,7 @@ export default function DesignFlow() {
 
       {pending != null && (
         <RebuildDialog
-          t={t}
-          stepLabel={t.labels[pending - 1]}
+          stepLabel={labels[pending - 1]}
           onCancel={() => setPending(null)}
           onView={() => { set({ step: pending, view: true }); setPending(null); }}
           onEdit={() => {
@@ -183,7 +180,7 @@ export default function DesignFlow() {
         />
       )}
 
-      <AssistantFab lang={lang} context={t.labels[st.step - 1]} open={chat} onOpenChange={setChat} />
+      <AssistantFab context={labels[st.step - 1]} open={chat} onOpenChange={setChat} />
     </div>
   );
 }

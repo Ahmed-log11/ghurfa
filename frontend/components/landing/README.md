@@ -10,13 +10,13 @@ Four parts, top to bottom:
    - Step 3: decor, wall colour, warm light, price tags and total
 4. **Rooms gallery** (`Gallery.tsx`), then rules, final CTA, footer (`Landing.tsx`).
 
-Fonts: IBM Plex Sans Arabic (Arabic), Instrument Serif (English headings), Inter (English body).
+Fonts: Markazi Text (Arabic headings), IBM Plex Sans Arabic (Arabic body), Instrument Serif (English headings), Inter (English body).
 Colours: Olive sage only, in `theme.ts` and `app/globals.css`.
 
 ## Files
 | File | What it holds |
 | --- | --- |
-| `content.ts` | All copy (Arabic and English), image lists, **sample** prices |
+| `content.ts` | Image lists and **sample** prices. All text is in `messages/{ar,en}.json` under `landing` |
 | `Journey.tsx` | Hero, wave path, furniture positions (`SCATTER`) and how they travel |
 | `RoomStory.tsx` | The pinned "how it works" section and its 3 steps |
 | `timeline.ts` | Scene timing; `roomProgress()` maps the 3 steps onto it |

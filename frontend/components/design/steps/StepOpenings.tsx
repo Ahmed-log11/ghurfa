@@ -1,18 +1,20 @@
 'use client';
 
+import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
 import s from '../flow.module.css';
 
 const UNSURE = 0.8;
 
 /** Step 2 · what YOLO found in the wall photos. The user confirms each one. */
-export default function StepOpenings({ st, set, t, openChat }: StepProps) {
+export default function StepOpenings({ st, set, openChat }: StepProps) {
+  const t = useTranslations('design');
   const photo = st.photos[0];
   const confirm = (i: number) => set({ openings: st.openings.map((o, j) => (j === i ? { ...o, confirmed: true } : o)) });
 
   return (
     <div className={s.split}>
-      <div className={s.photo} role="img" aria-label={t.wallPhoto}>
+      <div className={s.photo} role="img" aria-label={t('wallPhoto')}>
         {photo ? (
           <img src={photo} alt="" className={s.photoImg} />
         ) : (
@@ -27,7 +29,7 @@ export default function StepOpenings({ st, set, t, openChat }: StepProps) {
           const [x, y, w, h] = o.box;
           return (
             <div key={i} className={s.box} style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%`, borderColor: color }}>
-              <span className={s.boxTag} style={{ background: color }}>{t[o.kind]} · {Math.round(o.conf * 100)}%</span>
+              <span className={s.boxTag} style={{ background: color }}>{t(o.kind)} · <bdi dir="ltr">{Math.round(o.conf * 100)}%</bdi></span>
             </div>
           );
         })}
@@ -39,9 +41,9 @@ export default function StepOpenings({ st, set, t, openChat }: StepProps) {
           return (
             <div key={i} className={`${s.opening} ${unsure && !o.confirmed ? s.openingWarn : ''}`}>
               <div className={s.rowBetween}>
-                <span style={{ fontSize: 16, fontWeight: 500 }}>{t[o.kind]}</span>
+                <span style={{ fontSize: 16, fontWeight: 500 }}>{t(o.kind)}</span>
                 <span className={s.small} style={unsure ? { color: 'var(--twist)' } : undefined}>
-                  {Math.round(o.conf * 100)}% · {unsure ? t.notSure : t.sure}
+                  <bdi dir="ltr">{Math.round(o.conf * 100)}%</bdi> · {unsure ? t('notSure') : t('sure')}
                 </span>
               </div>
               <div className={s.chips}>
@@ -52,15 +54,15 @@ export default function StepOpenings({ st, set, t, openChat }: StepProps) {
                   onClick={() => confirm(i)}
                   style={o.confirmed ? { background: 'var(--secondary)', borderColor: 'var(--secondary)', color: 'var(--on-accent)' } : undefined}
                 >
-                  {o.confirmed ? t.confirmed : t.confirm}
+                  {o.confirmed ? t('confirmed') : t('confirm')}
                 </button>
                 {/* TODO: drag the box on the photo; for now the assistant handles moves */}
-                <button type="button" className={s.ghostBtn} onClick={openChat}>{t.move}</button>
+                <button type="button" className={s.ghostBtn} onClick={openChat}>{t('move')}</button>
               </div>
             </div>
           );
         })}
-        <button type="button" className={s.addDashed} onClick={openChat}>+ {t.addMissing}</button>
+        <button type="button" className={s.addDashed} onClick={openChat}>+ {t('addMissing')}</button>
       </div>
     </div>
   );

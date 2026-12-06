@@ -109,3 +109,10 @@
   .h1 { font-size: 32px; }
   .avatar { width: 64px; height: 64px; font-size: 26px; }
 }
+
+/* ---------- Arabic: Markazi headings, ~10% larger small text ---------- */
+.page[lang='ar'] .h1, .page[lang='ar'] .h2 { font-family: var(--font-ar-display); font-weight: 500; }
+.page[lang='ar'] .h1 { font-size: 46px; line-height: 1.2; }
+.page[lang='ar'] .h2 { font-size: 36px; }
+.page[lang='ar'] .sub, .page[lang='ar'] .field { font-size: 14px; }
+.page[lang='ar'] .note { font-size: 13px; }

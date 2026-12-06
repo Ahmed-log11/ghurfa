@@ -231,3 +231,14 @@
   .dimInput { font-size: 28px; }
   .actions { padding-inline-end: 80px; }
 }
+
+/* ---------- Arabic: Markazi headings, ~10% larger small text ---------- */
+.page[lang='ar'] .h1, .page[lang='ar'] .dialogTitle { font-family: var(--font-ar-display); font-weight: 500; }
+.page[lang='ar'] .h1 { font-size: clamp(40px, 4vw, 56px); line-height: 1.2; }
+.page[lang='ar'] .dialogTitle { font-size: 32px; }
+.page[lang='ar'] .eyebrow { font-size: 14px; letter-spacing: 0; }
+.page[lang='ar'] .sub { font-size: 17px; line-height: 1.75; }
+.page[lang='ar'] .label, .page[lang='ar'] .note, .page[lang='ar'] .tag { font-size: 14px; }
+.page[lang='ar'] .small, .page[lang='ar'] .nodeStatus, .page[lang='ar'] .railNum { font-size: 13px; }
+.page[lang='ar'] .railLabel { font-size: 16px; }
+.page[lang='ar'] .roomName { font-size: 15px; }

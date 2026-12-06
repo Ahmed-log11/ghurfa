@@ -1,7 +1,8 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
-import { HERO_PIECES, type Copy, type Lang } from './content';
+import { useTranslations } from 'next-intl';
+import { HERO_PIECES } from './content';
 import { clamp, ease, lerp, seg } from './timeline';
 import FloorPlan from './FloorPlan';
 import s from './landing.module.css';
@@ -41,7 +42,8 @@ const SAMPLES = 400;
  * Hero + wave. Furniture floats around the headline; as you scroll, a line draws itself
  * down the page and the pieces follow it toward the room in "how it works".
  */
-export default function Journey({ t, lang, onCta }: { t: Copy; lang: Lang; onCta: () => void }) {
+export default function Journey({ onCta }: { onCta: () => void }) {
+  const t = useTranslations('landing');
   const root = useRef<HTMLDivElement>(null);
   const path = useRef<SVGPathElement>(null);
   const label = useRef<HTMLParagraphElement>(null);
@@ -173,16 +175,16 @@ export default function Journey({ t, lang, onCta }: { t: Copy; lang: Lang; onCta
       </svg>
 
       <section className={s.hero}>
-        <p className={s.eyebrow}>{t.hero.eyebrow}</p>
-        <h1 className={s.heroTitle}><Accent text={t.hero.title} word={t.hero.accent} /></h1>
-        <p className={s.heroBody}>{t.hero.body}</p>
+        <p className={s.eyebrow}>{t('hero.eyebrow')}</p>
+        <h1 className={s.heroTitle}><Accent text={t('hero.title')} word={t('hero.accent')} /></h1>
+        <p className={s.heroBody}>{t('hero.body')}</p>
         <div className={s.heroRow}>
-          <button type="button" className={s.cta} onClick={onCta}>{t.hero.cta}</button>
+          <button type="button" className={s.cta} onClick={onCta}>{t('hero.cta')}</button>
         </div>
-        <span className={s.hint}>{t.hero.hint}</span>
+        <span className={s.hint}>{t('hero.hint')}</span>
       </section>
 
-      <p ref={label} className={s.journeyLabel} style={{ opacity: 0 }}>{t.journey}</p>
+      <p ref={label} className={s.journeyLabel} style={{ opacity: 0 }}>{t('journey')}</p>
 
       {HERO_PIECES.map((piece, i) => (
         <div
@@ -194,7 +196,7 @@ export default function Journey({ t, lang, onCta }: { t: Copy; lang: Lang; onCta
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={piece.src}
-            alt={piece.alt[lang]}
+            alt={t(`heroAlt.${piece.id}`)}
             className={s.pieceImg}
             onError={(e) => { (e.currentTarget.parentElement as HTMLElement).style.display = 'none'; }}
           />

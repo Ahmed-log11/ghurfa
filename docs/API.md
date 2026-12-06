@@ -185,9 +185,22 @@ Response: the new Room state (`qibla_deg` computed from lat/lng).
 ```json
 [
   {"id": "room_8c41d0e2a7b3f915", "type": "bedroom", "width_cm": 420, "length_cm": 380,
+   "step": 4, "total_sar": null,
    "created_at": "2026-12-03T12:00:00Z", "updated_at": "2026-12-03T12:30:00Z"}
 ]
 ```
+- `step` (0–7): how many of the 7 design steps are done; `7` = finished. Worked out from the saved Room state; the furthest step reached wins:
+
+  | `step` | Done when the Room state has |
+  | --- | --- |
+  | 1 Room | `room` (always, once created) |
+  | 2 Doors & windows | at least one opening with `confirmed: true` |
+  | 3 Questions | `intake` (not null) |
+  | 4 Taste | `style_dna` |
+  | 5 Team at work | `checks`, and at least one placed item (`x_cm` set) |
+  | 6 Your room | `checks.all_rules_pass: true` |
+  | 7 Shopping | `budget` |
+- `total_sar`: `budget.total_sar` (catalog prices, from the Budget tool), or `null` before the budget has run.
 The sample room `room_01` has no owner: any signed-in user can open it as a demo, but it is not in anyone's list.
 
 `POST /rooms/{id}/photos` response:

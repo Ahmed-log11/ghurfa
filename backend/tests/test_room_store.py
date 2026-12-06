@@ -122,6 +122,37 @@ def test_create_list_and_get_my_room(client):
     assert got.json() == created.json()
 
 
+def test_list_shows_step_and_total(client):
+    h = token_for(client, "a@example.com")
+    new_id = client.post("/api/rooms", json=ROOM_BODY, headers=h).json()["id"]
+    [row] = client.get("/api/rooms", headers=h).json()
+    assert (row["id"], row["step"], row["total_sar"]) == (new_id, 1, None)
+
+    # A finished room: the sample room (intake, taste, placed items, checks, budget) saved as theirs.
+    user = store.user_for_token(h["Authorization"].split()[1])
+    done = store.create_room(sample_room().model_copy(update={"id": "room_done"}), user["id"])
+    rows = {r["id"]: r for r in client.get("/api/rooms", headers=h).json()}
+    assert rows["room_done"]["step"] == 7
+    assert rows["room_done"]["total_sar"] == done.budget.total_sar
+    assert "state" not in rows["room_done"]  # the raw state never leaks into the list
+
+
+@pytest.mark.parametrize("state,step", [
+    ({}, 0),
+    ({"room": {"type": "bedroom"}}, 1),
+    ({"room": {}, "openings": [{"confirmed": False}]}, 1),
+    ({"room": {}, "openings": [{"confirmed": True}]}, 2),
+    ({"room": {}, "intake": {}}, 3),
+    ({"room": {}, "intake": {}, "style_dna": {"styles": {"minimal": 1}}}, 4),
+    ({"room": {}, "items": [{"x_cm": 10}], "checks": {"all_rules_pass": False}}, 5),
+    ({"room": {}, "items": [{"x_cm": None}], "checks": {"all_rules_pass": False}}, 1),
+    ({"room": {}, "items": [{"x_cm": 10}], "checks": {"all_rules_pass": True}}, 6),
+    ({"room": {}, "budget": {"total_sar": 100}}, 7),
+])
+def test_room_step(state, step):
+    assert rooms.room_step(state) == step
+
+
 def test_list_is_newest_first(client):
     h = token_for(client, "a@example.com")
     first = client.post("/api/rooms", json=ROOM_BODY, headers=h).json()["id"]
@@ -158,3 +189,25 @@ def test_invalid_dimensions_still_reported(client):
     r = client.post("/api/rooms", json={**ROOM_BODY, "width_cm": 50}, headers=h)
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "invalid_dimensions"
+
+
+# ------------------------------------------------------------------ production guard
+
+
+def test_production_without_database_url_refuses_to_start(monkeypatch):
+    monkeypatch.setenv("GHURFA_ENV", "production")
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    with pytest.raises(RuntimeError, match="DATABASE_URL"):
+        store.check_config()
+
+
+def test_production_with_database_url_starts(monkeypatch):
+    monkeypatch.setenv("GHURFA_ENV", "production")
+    monkeypatch.setenv("DATABASE_URL", "postgresql://u:p@host/db")
+    store.check_config()  # no error
+
+
+def test_local_without_database_url_still_falls_back(monkeypatch):
+    monkeypatch.delenv("GHURFA_ENV", raising=False)
+    monkeypatch.delenv("DATABASE_URL", raising=False)
+    store.check_config()  # no error: local runs and tests keep using in-memory SQLite
