@@ -18,9 +18,19 @@ your route file defines `router` (photos, design, shopping).
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+# Local runs: read the project's .env once, before the app's modules are imported. A real environment
+# variable (Docker, Railway) always wins (override=False). Tests: conftest.py removes the keys.
+try:
+    from dotenv import load_dotenv
+
+    load_dotenv(Path(__file__).resolve().parents[2] / ".env", override=False)
+except ImportError:
+    pass
 
 from backend.app.errors import register_error_handlers
 from backend.app.store import check_config
