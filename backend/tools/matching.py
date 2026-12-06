@@ -16,7 +16,9 @@ Two layers:
 
 Scoring: `ScoreParts(taste, clip)`. v1 uses taste only (sum of Style DNA weights of the
 product's style tags, capped at 1). When CLIP similarity exists (ml/products/embed_catalog.py),
-pass it as `clip_scores` and `combine()` mixes both. Ties go to the cheaper product.
+pass it as `clip_scores` and `combine()` mixes both. Then the wood tone (Style DNA materials)
+and the palette warmth (Style DNA warmth, added by Ahmed) each nudge the score. Ties go to the
+cheaper product.
 """
 
 from __future__ import annotations
@@ -41,6 +43,13 @@ TONE_CATEGORIES = {"bed", "wardrobe", "nightstand", "desk", "tv_unit", "table"}
 TONE_GAP = 0.3     # tone distance (lightness + warmth) above which a piece clashes with the anchor
 TONE_WEIGHT = 0.25  # share of the score from matching the wood tone the user's materials name
 TONE_SPREAD = 0.4   # lightness difference at which that tone match drops to 0
+# Palette warmth (Ahmed): the warmth of the palette the user chose (Style DNA, 0 cool..1 warm)
+# nudges warmer or cooler product photos up. Photo warmth (embed_catalog, -1..1) is on another
+# scale than palette warmth, so it is placed on a fixed band taken from the real catalog
+# (min -0.23, median 0.04, max 0.43): small photo differences stay small score differences.
+PALETTE_WEIGHT = 0.15  # share of the score from the palette warmth
+PALETTE_NEUTRAL = 0.1  # palette warmth within 0.5 +/- this: no preference, no palette score
+PHOTO_COOL, PHOTO_WARM = -0.15, 0.30  # photo warmth that counts as fully cool / fully warm
 
 # Wood tone named in Style DNA materials (Taste reads them from inspiration images, most
 # prominent first). Longer phrases first, so "dark oak" is not read as "oak".
@@ -129,6 +138,25 @@ def clip_taste_scores(dna: StyleDNA | None, product_ids: list[str]) -> dict[str,
     lo, hi = min(sims.values()), max(sims.values())
     return {pid: round((v - lo) / (hi - lo), 4) if hi > lo else 1.0 for pid, v in sims.items()}
 
+def palette_scores(dna: StyleDNA | None, product_ids: list[str]) -> dict[str, float]:
+    """0..1 per product: how well its photo's warmth follows the user's palette. With a warm
+    palette a warm photo scores near 1 and a cool one near 0; a cool palette the other way round.
+    Empty when there is no palette, the palette is neutral, or there are no product tones."""
+    if dna is None or not dna.palette or abs(dna.warmth - 0.5) < PALETTE_NEUTRAL:
+        return {}
+    emb = catalog_embeddings()
+    if emb is None:
+        return {}
+    wants_warm = dna.warmth > 0.5
+    out: dict[str, float] = {}
+    for pid in product_ids:
+        tone = emb.tone(pid) if pid in emb else None
+        if tone is None:
+            continue
+        warm = min(1.0, max(0.0, (tone[1] - PHOTO_COOL) / (PHOTO_WARM - PHOTO_COOL)))
+        out[pid] = round(warm if wants_warm else 1 - warm, 4)
+    return out
+
 # Filters in the order they run. Each dropped product is counted under the first one it fails.
 FILTERS = ("room_type", "fits", "price", "seats", "excluded", "unverified")
 
@@ -151,11 +179,15 @@ class ScoreParts(BaseModel):
     taste: float = Field(ge=0, le=1)                  # Style DNA tags
     clip: float | None = Field(default=None, ge=0, le=1)  # photos vs the user's inspiration
     tone: float | None = Field(default=None, ge=0, le=1)  # wood tone vs the materials they like
+    palette: float | None = Field(default=None, ge=0, le=1)  # photo warmth vs the palette chosen
 
-    def combine(self, clip_weight: float = CLIP_WEIGHT, tone_weight: float = TONE_WEIGHT) -> float:
+    def combine(self, clip_weight: float = CLIP_WEIGHT, tone_weight: float = TONE_WEIGHT,
+                palette_weight: float = PALETTE_WEIGHT) -> float:
         score = self.taste if self.clip is None else (1 - clip_weight) * self.taste + clip_weight * self.clip
         if self.tone is not None:
             score = (1 - tone_weight) * score + tone_weight * self.tone
+        if self.palette is not None:
+            score = (1 - palette_weight) * score + palette_weight * self.palette
         return round(score, 4)
 
 
@@ -206,6 +238,7 @@ class Candidate(ProductInfo):
     taste_score: float
     clip_score: float | None = None
     tone_score: float | None = None   # how close its wood tone is to the one the user likes
+    palette_score: float | None = None  # how well its warmth follows the chosen palette
     score: float
 
 
@@ -298,15 +331,18 @@ def match(
 
     if clip_scores is None:
         clip_scores = clip_taste_scores(room.style_dna, [p.product_id for p in kept])
+    pal_scores = palette_scores(room.style_dna, [p.product_id for p in kept])
     target = preferred_lightness(room.style_dna) if category in TONE_CATEGORIES else None
     emb = catalog_embeddings() if target is not None else None
     ranked: list[Candidate] = []
     for p in kept:
         parts = ScoreParts(taste=taste_score(p.style_tags, room.style_dna),
                            clip=clip_scores.get(p.product_id),
-                           tone=tone_fit(emb.tone(p.product_id), target) if emb is not None else None)
+                           tone=tone_fit(emb.tone(p.product_id), target) if emb is not None else None,
+                           palette=pal_scores.get(p.product_id))
         ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
-                                clip_score=parts.clip, tone_score=parts.tone, score=parts.combine()))
+                                clip_score=parts.clip, tone_score=parts.tone,
+                                palette_score=parts.palette, score=parts.combine()))
     ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
 
     if room.style_dna is None or not room.style_dna.styles:
