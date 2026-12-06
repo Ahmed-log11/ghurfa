@@ -85,6 +85,8 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
 
 ### `budget.suggestions`
 Written by the Budget tool. Each entry is one cheaper swap; every number is from the catalog.
+The list is empty unless the room is over the budget or at 90% of it or more (with plenty of
+budget left, or no budget, there is nothing to save for).
 
 ```json
 {

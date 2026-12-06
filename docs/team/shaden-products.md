@@ -4,7 +4,7 @@
 
 ## You own
 ### 1. Product matching (tool)
-- [ ] Embed every catalog product with CLIP (image + text), using the same model as the taste side: `CLIP_MODEL_ID` in `ml/taste/style_dna.py` (`openai/clip-vit-base-patch32`), or the vectors won't be comparable. The user's taste vector comes from `get_taste_embedding(style_dna.embedding_id)`
+- [x] Embed every catalog product with CLIP (image + text), using the same model as the taste side: `CLIP_MODEL_ID` in `ml/taste/style_dna.py` (`openai/clip-vit-base-patch32`), or the vectors won't be comparable. The user's taste vector comes from `get_taste_embedding(style_dna.embedding_id)`
 - [ ] Filter in this order: right room type (catalog `room_type` matches `room.type`, or `both`), fits the room (size limits from the Solver), within budget, close to the Style DNA
 - [ ] Score the whole room together, so items match each other, not just the user
 - [ ] Return a ranked shortlist per category (bed, wardrobe, rug, ...)
@@ -37,17 +37,18 @@
 ## Your files
 | File | What goes in it |
 | --- | --- |
-| `ml/products/embed_catalog.py` | CLIP embeddings for every catalog product |
+| `ml/products/embed_catalog.py` | CLIP vectors for every catalog product (image angles averaged + text) in `data/catalog/clip_embeddings.json/.f16`; run `python -m ml.products.embed_catalog` after catalog changes (images in `data/catalog/images`, from the team Drive; not committed) |
 | `backend/tools/catalog.py` | Load and validate the catalog CSV (switch file with `GHURFA_CATALOG` or `use_catalog`) |
 | `backend/tools/matching.py` | Fit + budget + taste + whole-room matching |
-| `backend/nodes/stylist.py` | Stylist node: picks, fit requests, style question, code fallback |
+| `backend/nodes/stylist.py` | Stylist node: picks, fit requests, failed-layout retries, style question, code fallback (Claude comes from `graph.py` when `ANTHROPIC_API_KEY` is set) |
 | `backend/nodes/stylist_agent.py` | LLM loop with the guardrail; `ClaudeAgent` (Anthropic SDK, model from `GHURFA_LLM_MODEL`, key from `.env`) |
 | `backend/tools/selection.py` | Room plan, selection check (guardrail), fallback picker, fit-request answers, taste conflict |
 | `backend/prompts/stylist.md` | Stylist system prompt |
 | `backend/tools/budget.py` | Total vs limit, cheaper alternatives |
+| `backend/nodes/budget.py` | Budget node: writes `budget` after the Solver (no LLM) |
 | `backend/app/routes/shopping.py` | Shopping list and swap endpoints |
 | `ml/products/preference_model.ipynb` | Optional preference model |
-| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py`, `test_shopping.py` | Your tests |
+| `backend/tests/test_stylist.py`, `test_matching.py`, `test_budget.py`, `test_budget_node.py`, `test_shopping.py`, `test_embed_catalog.py` | Your tests |
 
 ## Files are a starting point, not a rule
 The files listed here are a suggested starting structure. You can **add, rename, split or delete files in your own area** whenever it makes sense: no need to ask.
