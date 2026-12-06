@@ -3,7 +3,10 @@
 import { useRef } from 'react';
 import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
+import { ROOM_TYPES } from '../state';
 import s from '../flow.module.css';
+
+const SOON_STYLE = { opacity: 0.5, cursor: 'not-allowed' } as const;
 
 const CAM = 'M3 8h3l2-3h8l2 3h3v11H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z';
 const PLUS = 'M12 5v14 M5 12h14';
@@ -15,12 +18,24 @@ export default function StepRoom({ st, set }: StepProps) {
   const file = useRef<HTMLInputElement>(null);
   const [w, l] = st.dims;
   const scale = 200 / Math.max(w || 1, l || 1);
+  const wallNames = t.raw('wallNames') as string[];
+  /** The room exists on the backend: there is no route to change its type or size. */
+  const locked = st.backendRoom != null;
 
+  // Photos are uploaded on Next (DesignFlow); here they only get a local preview, slot i = WALLS[i].
   const addPhotos = (files: FileList | null) => {
     if (!files) return;
-    // TODO(Person 2): upload through the photo routes; the room scout returns the openings for step 2.
-    const urls = Array.from(files).filter((f) => f.type.startsWith('image/')).map((f) => URL.createObjectURL(f));
-    set({ photos: [...st.photos, ...urls].slice(0, 4) });
+    const room = 4 - st.photos.length;
+    const picked = Array.from(files).filter((f) => f.type.startsWith('image/')).slice(0, room);
+    set({
+      photos: [...st.photos, ...picked.map((f) => URL.createObjectURL(f))],
+      photoFiles: [...st.photoFiles, ...picked],
+    });
+  };
+
+  const removePhoto = (i: number) => {
+    if (st.photos[i].startsWith('blob:')) URL.revokeObjectURL(st.photos[i]);
+    set({ photos: st.photos.filter((_, j) => j !== i), photoFiles: st.photoFiles.filter((_, j) => j !== i) });
   };
 
   return (
@@ -29,9 +44,22 @@ export default function StepRoom({ st, set }: StepProps) {
         <div className={s.group}>
           <span className={s.label}>{t('roomType')}</span>
           <div className={s.chips}>
-            {(t.raw('types') as string[]).map((label, i) => (
-              <button key={label} type="button" className={s.chip} aria-pressed={st.type === i} onClick={() => set({ type: i })}>{label}</button>
-            ))}
+            {(t.raw('types') as string[]).map((label, i) => {
+              const soon = ROOM_TYPES[i] == null;
+              return (
+                <button
+                  key={label}
+                  type="button"
+                  className={s.chip}
+                  aria-pressed={st.type === i}
+                  disabled={soon || locked}
+                  style={soon || (locked && st.type !== i) ? SOON_STYLE : undefined}
+                  onClick={() => set({ type: i })}
+                >
+                  {label}{soon && <span className={s.small}> · {t('soon')}</span>}
+                </button>
+              );
+            })}
           </div>
         </div>
 
@@ -48,6 +76,7 @@ export default function StepRoom({ st, set }: StepProps) {
                     inputMode="numeric"
                     min={100}
                     max={2000}
+                    readOnly={locked}
                     value={st.dims[i] || ''}
                     onChange={(e) => {
                       const d = [...st.dims] as [number, number, number];
@@ -60,7 +89,7 @@ export default function StepRoom({ st, set }: StepProps) {
               </label>
             ))}
           </div>
-          <p className={s.note}>{t('noGuess')}</p>
+          <p className={s.note}>{locked ? t('typeLocked') : t('noGuess')}</p>
         </div>
 
         <div className={s.group}>
@@ -69,16 +98,21 @@ export default function StepRoom({ st, set }: StepProps) {
           <div className={s.walls}>
             {[0, 1, 2, 3].map((i) => {
               const src = st.photos[i];
-              return src ? (
+              const wall = wallNames[i];
+              // On the backend already: no route to delete a photo, and keeping it keeps walls in slot order.
+              const uploaded = locked && st.photoFiles[i] === null;
+              return i < st.photos.length ? (
                 <div key={i} className={s.wallSlot} style={{ borderStyle: 'solid', borderColor: 'var(--secondary)' }}>
-                  <img src={src} alt="" className={s.wallImg} />
-                  <span className={s.wallTag}>{t('wallTag', { n: i + 1 })}</span>
-                  <button type="button" className={s.xBtn} aria-label={t('removePhoto', { n: i + 1 })} onClick={() => set({ photos: st.photos.filter((_, j) => j !== i) })}>×</button>
+                  {src ? <img src={src} alt="" className={s.wallImg} /> : <span className={s.small}>{t('uploaded')}</span>}
+                  <span className={s.wallTag}>{wall}</span>
+                  {!uploaded && (
+                    <button type="button" className={s.xBtn} aria-label={t('removePhoto', { wall })} onClick={() => removePhoto(i)}>×</button>
+                  )}
                 </div>
               ) : (
                 <button key={i} type="button" className={s.wallSlot} style={{ background: 'transparent', font: 'inherit' }} onClick={() => file.current?.click()}>
                   <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={i === st.photos.length ? CAM : PLUS} /></svg>
-                  <span>{t('wallAdd', { n: i + 1 })}</span>
+                  <span>{t('wallAdd', { wall })}</span>
                 </button>
               );
             })}

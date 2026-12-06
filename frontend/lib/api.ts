@@ -9,6 +9,8 @@
  *   whose text(lang) gives the user a message in Arabic or English.
  */
 
+import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
+
 export type Lang = 'ar' | 'en';
 
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
@@ -156,6 +158,27 @@ export type RoomSummary = {
   created_at: string;
   updated_at: string;
 };
+
+// ---------- rooms and photos (docs/API.md "Rooms", "Photos") ----------
+
+/** POST /rooms → the new Room (201). Sizes out of range → ApiError 'invalid_dimensions'. */
+export function createRoom(body: CreateRoomRequest): Promise<Room> {
+  return api<Room>('/rooms', { method: 'POST', body });
+}
+
+/** GET /rooms/{id} → the Room, or ApiError 'room_not_found'. */
+export function getRoom(id: string, signal?: AbortSignal): Promise<Room> {
+  return api<Room>(`/rooms/${encodeURIComponent(id)}`, { signal });
+}
+
+/** POST /rooms/{id}/photos (multipart): one "images" + one "walls" field per photo, same order. */
+export function uploadPhotos(id: string, files: File[], walls: Wall[]): Promise<PhotosResponse> {
+  if (files.length !== walls.length) throw new Error('uploadPhotos: one wall per file');
+  const form = new FormData();
+  files.forEach((f) => form.append('images', f));
+  walls.forEach((w) => form.append('walls', w));
+  return api<PhotosResponse>(`/rooms/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
+}
 
 /** Revoke the token on the server (best effort), then forget it here. */
 export async function signOut(): Promise<void> {
