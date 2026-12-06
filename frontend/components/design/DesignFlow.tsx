@@ -89,6 +89,7 @@ export default function DesignFlow() {
 
   /** Go to a step, asking first if that would touch a finished design. */
   const goTo = (n: number) => {
+    if (st.designRunning) return; // Screen 5 (Ahmed): no leaving step 5 while the design runs
     if (n === st.step || n < 1 || n > st.reached) return;
     if (designed && SHAPES_DESIGN(n) && !st.view) { setPending(n); return; }
     set({ step: n, view: st.view && SHAPES_DESIGN(n) });
@@ -196,7 +197,7 @@ export default function DesignFlow() {
                 type="button"
                 className={`${s.railItem} ${cur ? s.railCur : done ? s.railDone : s.railLocked}`}
                 onClick={() => goTo(n)}
-                disabled={locked}
+                disabled={locked || st.designRunning /* Screen 5 (Ahmed) */}
                 aria-current={cur ? 'step' : undefined}
               >
                 <span className={s.railDash} />
@@ -242,7 +243,7 @@ export default function DesignFlow() {
           )}
 
           <div className={s.actions}>
-            <button type="button" className={s.backBtn} onClick={back} disabled={st.step === 1 || busy}>{t('back')}</button>
+            <button type="button" className={s.backBtn} onClick={back} disabled={st.step === 1 || busy || st.designRunning /* Screen 5 (Ahmed) */}>{t('back')}</button>
             {!(st.step === 5 && st.work < 5) && (
               <button type="button" className={s.nextBtn} onClick={next} disabled={busy} aria-busy={busy}>
                 {busy ? t('saving') : st.step === 7 ? t('finish') : t('next')}

@@ -12,6 +12,8 @@
 import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
 // Screen 4 (Ahmed)
 import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
+// Screen 5 (Ahmed)
+import type { DesignEvent, DoneEvent, StepEvent } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -200,6 +202,84 @@ export function uploadInspiration(id: string, files: File[]): Promise<Inspiratio
   const form = new FormData();
   files.forEach((f) => form.append('images', f));
   return api<InspirationResponse>(`/rooms/${encodeURIComponent(id)}/taste/inspiration`, { method: 'POST', body: form });
+}
+
+// ---------- Screen 5 (Ahmed): design run (docs/API.md section 3) ----------
+
+/**
+ * POST /rooms/{id}/design and read its Server-Sent Events (EventSource only does GET).
+ * Calls onEvent for every `step` and for the `done` event, then resolves with the done data.
+ * Throws ApiError: non-2xx before the stream (like api()), 'network' if the connection drops,
+ * 'unknown' if the stream ends without `done`. An abort rethrows the AbortError.
+ */
+export async function runDesign(
+  roomId: string,
+  onEvent: (ev: DesignEvent) => void,
+  signal?: AbortSignal,
+): Promise<DoneEvent> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/rooms/${encodeURIComponent(roomId)}/design`, { method: 'POST', headers, signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network', String(e));
+  }
+  if (!res.ok || !res.body) {
+    const data: unknown = await res.json().catch(() => null);
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    const code = err?.code && err.code in MESSAGES ? (err.code as ErrorCode) : 'unknown';
+    if (code === 'unauthorized') setToken(null);
+    throw new ApiError(res.status, code, err?.message ?? res.statusText);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') throw e;
+        throw new ApiError(0, 'network', String(e));
+      }
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done }).replace(/\r\n?/g, '\n');
+      // One SSE message per blank line; the last piece may be incomplete, so it waits for more.
+      const blocks = buffer.split('\n\n');
+      buffer = chunk.done ? '' : blocks.pop() ?? '';
+      for (const block of blocks) {
+        let event = 'message';
+        const data: string[] = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+        }
+        if ((event !== 'step' && event !== 'done') || data.length === 0) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data.join('\n'));
+        } catch {
+          continue; // a broken message is skipped, the run goes on
+        }
+        if (event === 'step') {
+          onEvent({ event, data: parsed as StepEvent });
+        } else {
+          const done = parsed as DoneEvent;
+          onEvent({ event: 'done', data: done });
+          return done;
+        }
+      }
+      if (chunk.done) break;
+    }
+  } finally {
+    reader.cancel().catch(() => {}); // stop reading (also after done)
+  }
+  throw new ApiError(0, 'unknown', 'The design stream ended without a done event');
 }
 
 /** Revoke the token on the server (best effort), then forget it here. */

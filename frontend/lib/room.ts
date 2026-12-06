@@ -79,3 +79,13 @@ export type InspirationResponse = {
   image_ids: string[];
   style_dna: StyleDNA;
 };
+
+// ---------- Screen 5 (Ahmed): design run (backend/graph/events.py, docs/API.md section 3) ----------
+
+/** `event: step`: one node's progress. `text` is English for now, at most 140 characters. */
+export type StepEvent = { node: string; label: string; text: string };
+
+/** `event: done`: the run ended; the backend has saved the room. */
+export type DoneEvent = { room_id: string; all_rules_pass: boolean };
+
+export type DesignEvent = { event: 'step'; data: StepEvent } | { event: 'done'; data: DoneEvent };

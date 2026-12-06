@@ -283,6 +283,10 @@
     "stDone": "Done",
     "stWork": "Working…",
     "stWait": "Waiting",
+    "workWait": "The design can take up to a minute. Keep this page open.",
+    "workRules": "Some layout rules could not be met, so we show the closest layout. You can edit it.",
+    "workRetry": "Try again",
+    "workLog": "Live log",
     "workDone": "All done! See your room.",
     "viewsLabel": "View",
     "views": [

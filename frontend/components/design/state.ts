@@ -48,6 +48,9 @@ export type FlowState = {
   paletteSaved: number | null;
   /** a palette save or an inspiration upload is running: Continue waits */
   tasteBusy: boolean;
+  // Screen 5 (Ahmed)
+  /** POST /design is streaming: Back and the step rail are locked */
+  designRunning: boolean;
 };
 
 export const PALETTES = [
@@ -187,6 +190,8 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     styleDna: null,
     paletteSaved: null,
     tasteBusy: false,
+    // Screen 5 (Ahmed)
+    designRunning: false,
     work: reached >= 6 ? 5 : 0,
   };
 }
