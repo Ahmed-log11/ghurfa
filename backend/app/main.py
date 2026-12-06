@@ -24,7 +24,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.errors import register_error_handlers
 from backend.app.store import check_config
-from backend.app.routes import assist, auth, design, photos, rooms, shopping, taste
+from backend.app.routes import assist, auth, design, models3d, photos, rooms, shopping, taste
 
 check_config()  # production without DATABASE_URL: fail the deploy, not the data
 app = FastAPI(title="Ghurfa API", version="0.1.0")
@@ -50,6 +50,7 @@ app.include_router(auth.router, prefix=API_PREFIX)
 app.include_router(rooms.router, prefix=API_PREFIX)
 app.include_router(taste.router, prefix=API_PREFIX)
 app.include_router(photos.router, prefix=API_PREFIX)
+app.include_router(models3d.router, prefix=API_PREFIX)
 app.include_router(assist.router, prefix=API_PREFIX)
 app.include_router(shopping.router, prefix=API_PREFIX)
 app.include_router(design.router, prefix=API_PREFIX)

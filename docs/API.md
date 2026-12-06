@@ -20,7 +20,7 @@ Every node reads this object and writes **only its own fields**. It is a Pydanti
     "qibla_deg": 247
   },
   "photos": [
-    {"id": "ph_1", "url": "/uploads/room_01/ph_1.jpg", "wall": "north"}
+    {"id": "ph_1", "url": "/uploads/room_01/ph_1.jpg", "wall": "north", "corners": null}
   ],
   "openings": [
     {"kind": "door", "wall": "south", "offset_cm": 40, "width_cm": 90, "confidence": 0.97, "confirmed": true},
@@ -175,6 +175,7 @@ A room belongs to the user who created it. The owner is kept in the database (`r
 | `GET` | `/rooms` | List your saved rooms, most recently changed first (signed in) | Ahmed |
 | `GET` | `/rooms/{id}` | Get the full Room state (signed in; your room only, else `404 room_not_found`) | Ahmed |
 | `POST` | `/rooms/{id}/photos` | Upload photos (multipart); runs opening detection | Person 2 |
+| `PATCH` | `/rooms/{id}/photos/{photo_id}/corners` | User taps the photographed wall's 4 corners (for the render camera) | Person 2 |
 | `PATCH` | `/rooms/{id}/openings` | User confirms or moves openings | Person 2 |
 
 `POST /rooms` request:
@@ -210,6 +211,14 @@ The sample room `room_01` has no owner: any signed-in user can open it as a demo
 {"openings": [ ... ], "needs_more_photos": false, "message": null}
 ```
 If confidence is too low: `"needs_more_photos": true, "message": "Please add a photo of the west wall"`.
+
+`PATCH /rooms/{id}/photos/{photo_id}/corners` request (pixels of the saved photo; top-left,
+top-right, bottom-right, bottom-left of the photographed wall). Response: the updated photo.
+```json
+{"corners": [[220, 140], [760, 150], [770, 600], [215, 510]]}
+```
+`photos[].corners` is optional (`null` until the user taps). With it, the render finds the real
+camera, so furniture lands at its real size against the wall; without it, the camera is guessed.
 
 ### Taste
 | Method | Path | Does | Owner |
