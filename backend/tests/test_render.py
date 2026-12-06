@@ -267,6 +267,9 @@ def test_render_endpoint(room):
         body = r.json()
         assert body["render"]["verified"] is True and body["message"]
         assert len(store.get_room("room_01").renders) == len(before.renders) + 1
+        img = TestClient(app).get(f"/api/rooms/room_01/renders/{body['render']['id']}/image")
+        assert img.status_code == 200 and img.content[:4] == b"\x89PNG"            # the owner sees the render
+        assert TestClient(app).get("/api/rooms/room_01/renders/r_999/image").status_code == 404
     finally:
         store.save_room(before)
         app.dependency_overrides.clear()

@@ -2,7 +2,7 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, GET /rooms/{id}/photos/{photo_id}/image,
+Purpose: POST /rooms/{id}/photos, GET /rooms/{id}/photos/{photo_id}/image, GET /rooms/{id}/renders/{render_id}/image,
 PATCH /rooms/{id}/photos/{photo_id}/corners,
 PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
 Writes (Room state): photos, openings, renders
@@ -19,6 +19,7 @@ PATCH /corners screen 2: the 4 corners of the photographed wall, tapped by the u
 PATCH /openings screen 2: the user's corrected list of openings. Every opening in it counts as
                confirmed, and room_scout never moves a confirmed opening again.
 POST /render   screen 6: runs the render node on the current design and returns the new render.
+GET /renders/{render_id}/image   screen 6: the saved render image, owner only.
 
 Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped on save.
 """
@@ -164,6 +165,19 @@ def photo_image(room_id: str, photo_id: str, user: User = Depends(current_user))
     if path is None or not path.exists():
         raise ApiError(404, "room_not_found", f"No photo {photo_id} in this room")
     return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/renders/{render_id}/image", response_class=FileResponse,
+            responses={200: {"content": {"image/png": {}}}, **_ERRORS})
+def render_image(room_id: str, render_id: str, user: User = Depends(current_user)) -> FileResponse:
+    """A saved render, for screen 6's render tab. Only the room's owner gets it."""
+    room = _room(room_id, user)
+    if not any(r.id == render_id for r in room.renders):
+        raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
+    path = render_node.renders_dir() / room.id / f"{render_id}.png"
+    if not path.exists():
+        raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
 
 
 @router.patch("/photos/{photo_id}/corners", response_model=Photo, responses=_ERRORS)

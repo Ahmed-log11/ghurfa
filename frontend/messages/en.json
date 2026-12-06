@@ -339,7 +339,12 @@
     "openingDelete": "Delete",
     "openingAdd": "+ Add a door, window or AC",
     "noOpenings": "Nothing found yet. Add the doors, windows and AC you see.",
-    "detected": "found, {pct}% sure"
+    "detected": "found, {pct}% sure",
+    "renderNone": "No realistic photo yet. Make one to see the design in your own room.",
+    "renderMake": "Make a realistic photo",
+    "renderAgain": "Make a new photo",
+    "renderMaking": "Making the photo… up to a minute",
+    "renderUnchecked": "Not every piece could be checked in this photo."
   },
   "auth": {
     "signIn": "Sign in",

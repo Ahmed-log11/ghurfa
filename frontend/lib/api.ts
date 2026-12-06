@@ -14,8 +14,8 @@ import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
 import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
 // Screen 5 (Ahmed)
 import type { DesignEvent, DoneEvent, StepEvent } from './room';
-// Screen 2 (Basma)
-import type { Opening, Photo } from './room';
+// Screen 2 and screen 6 render tab (Basma)
+import type { Opening, Photo, RenderResponse } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -203,18 +203,34 @@ export function saveCorners(id: string, photoId: string, corners: [number, numbe
  * GET /rooms/{id}/photos/{photo_id}/image → an object URL for <img> (owner only, so it needs the
  * sign-in token, which an <img src> cannot send). Call URL.revokeObjectURL when done.
  */
-export async function photoImageUrl(id: string, photoId: string, signal?: AbortSignal): Promise<string> {
+export function photoImageUrl(id: string, photoId: string, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/image`, signal);
+}
+
+/** An owner-only image route → an object URL for <img> (an <img src> cannot send the sign-in token). */
+async function imageUrl(path: string, signal?: AbortSignal): Promise<string> {
   const token = getToken();
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/image`,
-      { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal });
+    res = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal });
   } catch (e) {
     if (e instanceof DOMException && e.name === 'AbortError') throw e;
     throw new ApiError(0, 'network', String(e));
   }
   if (!res.ok) throw new ApiError(res.status, res.status === 401 ? 'unauthorized' : 'unknown', res.statusText);
   return URL.createObjectURL(await res.blob());
+}
+
+// ---------- Screen 6 render tab (Basma) ----------
+
+/** POST /rooms/{id}/render → a new render of the user's room (slow: up to a minute; costs one image). */
+export function makeRender(id: string): Promise<RenderResponse> {
+  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render`, { method: 'POST' });
+}
+
+/** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */
+export function renderImageUrl(id: string, renderId: string, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/renders/${encodeURIComponent(renderId)}/image`, signal);
 }
 
 // ---------- Screen 4 (Ahmed): taste (docs/API.md "Taste") ----------
