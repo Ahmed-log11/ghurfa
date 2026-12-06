@@ -1,0 +1,398 @@
+{
+  "common": {
+    "langBtn": "عربي",
+    "cm": "cm",
+    "sar": "SAR",
+    "account": "Account",
+    "logo": "Ghurfa"
+  },
+  "nav": {
+    "how": "How it works",
+    "rooms": "Rooms",
+    "rules": "Our rules",
+    "lang": "عربي",
+    "signIn": "Sign in",
+    "cta": "Design my room",
+    "myRooms": "My rooms",
+    "lists": "Shopping lists",
+    "newRoom": "+ New room",
+    "resume": "Continue",
+    "account": "Account",
+    "signOut": "Sign out",
+    "menu": "Menu",
+    "close": "Close",
+    "stepOf": "Step {step} of {total}"
+  },
+  "landing": {
+    "hero": {
+      "eyebrow": "AI interior designer",
+      "title": "From just a room, to your room.",
+      "accent": "your",
+      "body": "Measure it, show us your taste, and get a 3D design with real furniture from Saudi stores.",
+      "cta": "Design my room",
+      "hint": "Scroll to see where it all goes"
+    },
+    "journey": "Every piece has its place.",
+    "howEyebrow": "How it works",
+    "steps": [
+      {
+        "n": "01",
+        "title": "An empty room, in its real size.",
+        "body": "Width, length and height from your tape; your photos mark the doors and windows. We never guess a size from a photo."
+      },
+      {
+        "n": "02",
+        "title": "The first pieces, where they fit.",
+        "body": "Real furniture from Saudi stores, at catalog sizes, with every walkway and door checked."
+      },
+      {
+        "n": "03",
+        "title": "A finished room, in your taste.",
+        "body": "Your colours and Pinterest saves complete the design, with a shopping list at store prices.",
+        "totalLabel": "Total · sample prices"
+      }
+    ],
+    "roomsEyebrow": "Rooms by Ghurfa",
+    "roomsTitle": "Every room, in its owner’s taste.",
+    "roomsNote": "For inspiration",
+    "roomsSoon": "Coming soon",
+    "checks": {
+      "walk": "60 cm ✓",
+      "wardrobe": "90 cm ✓",
+      "door": "Door swing ✓"
+    },
+    "detect": {
+      "window": "Window",
+      "door": "Door",
+      "ac": "AC"
+    },
+    "dims": {
+      "w": "420 cm",
+      "d": "380 cm",
+      "h": "270 cm"
+    },
+    "rulesTitle": "Rules we don't break",
+    "rulesHeading": "An AI that knows what not to guess.",
+    "rules": [
+      {
+        "k": "cm",
+        "t": "Sizes come from a tape, not a photo",
+        "b": "Your room size comes from you, product sizes from the store catalog, with a 5 cm margin on every gap."
+      },
+      {
+        "k": "SAR",
+        "t": "Prices come from the store",
+        "b": "The AI never writes a price itself. Every item links to the store that sells it."
+      },
+      {
+        "k": "OK?",
+        "t": "Nothing changes without you",
+        "b": "Ask for cheaper, cozier or more storage. You see the change and approve it first."
+      }
+    ],
+    "finalTitle": "Grab a tape measure.",
+    "finalBody": "Seven steps, and your room is ready to buy.",
+    "footer": "Ghurfa · Tuwaiq Academy capstone",
+    "credit": "Photos: Clay Banks on Unsplash",
+    "bandEyebrow": "Your next room",
+    "sar": "SAR",
+    "products": {
+      "bed": "Oak bed 160",
+      "wardrobe": "Wardrobe",
+      "armchair": "Velvet armchair",
+      "nightstand": "Nightstand",
+      "rug": "Wool rug",
+      "pendant": "Pendant light",
+      "plant": "Floor plant"
+    },
+    "heroAlt": {
+      "side-table": "Walnut side table",
+      "floor-lamp": "Floor lamp",
+      "armchair": "Bouclé armchair",
+      "sofa": "Curved bouclé sofa"
+    },
+    "roomNames": {
+      "bedroom": "Bedroom",
+      "majlis": "Majlis",
+      "living": "Living room",
+      "kids": "Kids' room"
+    }
+  },
+  "design": {
+    "saved": "Saved",
+    "stepsLabel": "Design steps",
+    "stepOf": "Step {step} of {total}",
+    "back": "Back",
+    "next": "Continue",
+    "finish": "Done ✓",
+    "labels": [
+      "Room",
+      "Doors & windows",
+      "Questions",
+      "Taste",
+      "Team at work",
+      "Your room",
+      "Shopping"
+    ],
+    "titles": [
+      "Measure your room.",
+      "Check the doors and windows.",
+      "A few quick questions.",
+      "Show us your taste.",
+      "The team is designing.",
+      "Your room is ready.",
+      "Your shopping list."
+    ],
+    "subs": [
+      "Sizes from your tape, a photo of each wall. We never guess a size from a photo.",
+      "This is what we found in your photos. Confirm each one or move it to the right spot.",
+      "So we design for you and your family, not a generic room.",
+      "Pick your colours and add Pinterest images you like. We read your taste from them.",
+      "The Stylist picks real pieces from Saudi stores, and the solver fits them to your sizes.",
+      "See it in 3D, as a render of your own room, or as a plan.",
+      "Every piece with its price and store, sizes from the catalog."
+    ],
+    "roomType": "Room type",
+    "types": [
+      "Bedroom",
+      "Majlis",
+      "Living room",
+      "Kids' room",
+      "Office"
+    ],
+    "dims": "Sizes from your tape",
+    "dimLabels": [
+      "Width",
+      "Length",
+      "Height"
+    ],
+    "noGuess": "Sizes come from you. Photos only tell us where the doors and windows are.",
+    "photos": "Wall photos · 2 to 4",
+    "wallNames": ["North wall", "East wall", "South wall", "West wall"],
+    "wallAdd": "{wall} · Add photo",
+    "removePhoto": "Remove {wall} photo",
+    "uploaded": "Uploaded",
+    "soon": "Soon",
+    "typeLocked": "This room is saved, so its type and size can't be changed here.",
+    "photoWarn": "We need a clearer photo of one wall to place the doors and windows accurately.",
+    "planTitle": "Floor plan",
+    "area": "Area: {area} m²",
+    "dimsError": "Enter width and length (150 to 1500 cm) and height (200 to 600 cm).",
+    "typeError": "This room type is coming soon. Pick Bedroom or Majlis.",
+    "saving": "Saving…",
+    "photoWarnHint": "Add the photo asked for, or press Next again and fix the openings on the next step.",
+    "photosError": "Add at least two photos.",
+    "wallPhoto": "Wall photo with detected openings",
+    "door": "Door",
+    "window": "Window",
+    "ac": "AC",
+    "sure": "sure",
+    "notSure": "not sure",
+    "confirm": "Confirm",
+    "confirmed": "Confirmed ✓",
+    "move": "Move",
+    "addMissing": "Missed something? Add it",
+    "openingsError": "Confirm every door and window before you continue.",
+    "qWho": "Who uses the room?",
+    "who": [
+      "Me",
+      "A couple",
+      "Kids",
+      "Guests"
+    ],
+    "qBudget": "Budget",
+    "qPriorities": "What matters most?",
+    "prios": [
+      "Storage",
+      "Cozy",
+      "Work desk",
+      "Lighting",
+      "Space"
+    ],
+    "qPrayer": "A prayer spot",
+    "qPrayerSub": "Facing the qibla, kept clear.",
+    "qChatHint": "Rather answer by chatting? Open the assistant below.",
+    "palTitle": "Colour palette",
+    "palettes": [
+      "Warm sand",
+      "Calm olive",
+      "White & oak",
+      "Night blue"
+    ],
+    "inspTitle": "Images you like from Pinterest",
+    "pinPh": "Paste a Pinterest board or pin link",
+    "add": "Add",
+    "upload": "Upload image",
+    "remove": "Remove image",
+    "inspAlt": "Inspiration image",
+    "pinBad": "The link must be from pinterest.com or pin.it",
+    "pinAdded": "Link added. We read its images once the backend is connected.",
+    "dataNote": "We only use these images to read your taste.",
+    "readTitle": "What we read from your taste",
+    "tags": [
+      "Warm wood",
+      "Calm colours",
+      "Minimal",
+      "Soft fabrics",
+      "Low light"
+    ],
+    "readSub": "You can change it any time from the assistant.",
+    "styleTags": {
+      "modern_najdi": "Modern Najdi",
+      "minimal": "Minimal",
+      "classic_gulf": "Classic Gulf",
+      "japandi": "Japandi",
+      "contemporary": "Contemporary",
+      "warm_modern": "Warm modern",
+      "scandinavian": "Scandinavian"
+    },
+    "readEmpty": "Pick a palette or upload images you like, and we'll show what we read from your taste here.",
+    "readLoading": "Loading your saved taste…",
+    "readStyles": "Styles",
+    "readMaterials": "Materials",
+    "inspReading": "Reading your images…",
+    "inspReadingSub": "Each image takes a few seconds.",
+    "inspMax": "You can upload at most 10 images.",
+    "palError": "Pick a colour palette to continue.",
+    "tasteBusyError": "Wait until we finish saving your taste.",
+    "liveTitle": "The team is working",
+    "planLive": "The plan fills in",
+    "liveNote": "You can leave the page. We keep going and tell you when it is ready.",
+    "nodes": [
+      [
+        "Reading the room",
+        "Walls · door · window · AC"
+      ],
+      [
+        "Stylist picks pieces",
+        "Candidates from Saudi stores"
+      ],
+      [
+        "Fitting pieces to size",
+        "5 cm clearance around each piece"
+      ],
+      [
+        "Budget check",
+        "Making sure it fits your budget"
+      ],
+      [
+        "Render",
+        "A picture of your own room"
+      ]
+    ],
+    "stDone": "Done",
+    "stWork": "Working…",
+    "stWait": "Waiting",
+    "workWait": "The design can take up to a minute. Keep this page open.",
+    "workRules": "Some layout rules could not be met, so we show the closest layout. You can edit it.",
+    "workRetry": "Try again",
+    "workLog": "Live log",
+    "workDone": "All done! See your room.",
+    "viewsLabel": "View",
+    "views": [
+      "3D",
+      "Render",
+      "Plan"
+    ],
+    "renderAlt": "Render of the designed bedroom",
+    "drag": "Drag to rotate",
+    "viewNotes": [
+      "3D model at real sizes",
+      "A render of your own room from your photos",
+      "Plan in centimetres"
+    ],
+    "piecesTitle": "Pieces in the design",
+    "swap": "Swap",
+    "total": "Total",
+    "changeHint": "Want to change something? Tell the assistant. Nothing changes until you confirm.",
+    "askChange": "Ask for a change",
+    "atStore": "At the store ↗",
+    "share": "Share the list",
+    "pdf": "Print or save as PDF",
+    "copied": "Link copied ✓",
+    "sampleNote": "Sample prices, for the design only.",
+    "inBudget": "Within your budget · {amount} left",
+    "overBudget": "Over your budget by {amount}",
+    "rbTitle": "This change rebuilds the design",
+    "rbBody": "If you edit “{step}”, we design the room again, and pieces and prices may change. You can just look without editing.",
+    "rbView": "Just look",
+    "rbEdit": "Edit and rebuild",
+    "cancel": "Cancel",
+    "viewBanner": "View only. Any edit here rebuilds the design."
+  },
+  "auth": {
+    "signIn": "Sign in",
+    "signUp": "Create account",
+    "modes": "Sign in or sign up",
+    "titleIn": "Welcome back.",
+    "titleUp": "Let's design your room.",
+    "subIn": "Pick up your rooms where you left them.",
+    "subUp": "One account keeps your rooms and shopping lists.",
+    "name": "Name",
+    "email": "Email",
+    "password": "Password",
+    "forgot": "Forgot password?",
+    "submitIn": "Sign in",
+    "submitUp": "Create account",
+    "pwHint": "At least 8 characters.",
+    "errEmail": "Enter a valid email.",
+    "errPw": "Password must be at least 8 characters.",
+    "errName": "Enter your name.",
+    "switchIn": "No account yet?",
+    "switchUp": "Already have an account?",
+    "quote": "From a tape measure to a finished room, with real pieces from Saudi stores.",
+    "credit": "Photo: Clay Banks on Unsplash"
+  },
+  "profile": {
+    "hello": "Hi, {name}",
+    "rooms": "Rooms",
+    "lists": "Shopping lists",
+    "wip": "In progress",
+    "myRooms": "My rooms",
+    "newRoom": "+ New room",
+    "newRoomCard": "Design a new room",
+    "done": "Finished",
+    "inProgress": "In progress",
+    "continue": "Continue designing →",
+    "openRoom": "Open room",
+    "stepsAria": "{step} of {total} steps",
+    "size": "{w} × {l} cm",
+    "listsTitle": "Shopping lists",
+    "openList": "Open list",
+    "sample": "Sample prices, for the design only.",
+    "account": "Account",
+    "name": "Name",
+    "email": "Email",
+    "language": "Language",
+    "signOut": "Sign out",
+    "screen": "My rooms",
+    "since": "Member since {date}",
+    "noLists": "Your shopping lists show up here once you finish designing a room."
+  },
+  "assistant": {
+    "open": "Open the assistant",
+    "close": "Close the assistant",
+    "title": "Assistant",
+    "on": "On: {context}",
+    "placeholder": "Ask anything…",
+    "send": "Send",
+    "hello": "Hi! I am with you on every step. Ask me anything.",
+    "pending": "Replies show up here once the assistant is wired to /assist.",
+    "typing": "…"
+  },
+  "errors": {
+    "invalid_dimensions": "The room size is out of range.",
+    "invalid_image": "That file is not an image, or it is too large.",
+    "low_confidence": "We need more photos of the room.",
+    "no_fit": "We could not find a layout that fits the room.",
+    "over_budget": "No set of pieces fits the budget.",
+    "off_topic": "I can only help with designing your room.",
+    "room_not_found": "We could not find that room.",
+    "invalid_request": "Some details are missing or not valid.",
+    "unauthorized": "Your session has ended. Sign in again.",
+    "invalid_credentials": "Wrong email or password.",
+    "email_taken": "An account with this email already exists. Sign in instead.",
+    "network": "Could not reach the server. Check your connection and try again.",
+    "unknown": "Something went wrong. Try again."
+  }
+}

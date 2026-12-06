@@ -86,6 +86,10 @@ class RoomSummary(BaseModel):
     type: RoomType
     width_cm: float
     length_cm: float
+    # Design steps done, 0-7 (7 = finished); see room_step in routes/rooms.py.
+    step: int = Field(ge=0, le=7)
+    # budget.total_sar once the Budget tool has run (catalog prices), else None.
+    total_sar: float | None = None
     created_at: datetime
     updated_at: datetime
 

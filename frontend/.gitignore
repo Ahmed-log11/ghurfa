@@ -3,3 +3,5 @@ node_modules/
 next-env.d.ts
 # Full-size source images; only the processed WebP files are committed
 public/landing/raw/
+
+*.tsbuildinfo

@@ -4,17 +4,17 @@
 
 ## You own
 ### 1. Solver (tool)
-- [ ] Room geometry from the Room state (walls, door swing, window positions, qibla)
-- [ ] Design rules, each a function returning pass/fail:
+- [x] Room geometry from the Room state (walls, door swing, window positions)
+- [x] Design rules, each a function returning pass/fail:
   - walkway at least 60 cm
   - door swing clear
   - bed headboard on a solid wall, not under the window
   - prayer spot faces the qibla, with clear space
   - TV at a sensible viewing distance (if present)
   - 5 cm safety margin on all fits
-- [ ] Placement search: score candidate layouts by the rules, keep the best (e.g. simulated annealing)
-- [ ] When an item cannot fit, return a clear request: "need a bench under 160 cm"
-- [ ] Writes `items` (positions) and `checks`
+- [x] Placement search: score candidate layouts by the rules, keep the best (e.g. simulated annealing)
+- [x] When an item cannot fit, return a clear request: "need a bench under 160 cm"
+- [x] Writes `items` (positions) and `checks`
 - [ ] Measure: % of layouts passing all rules, vs letting an LLM place furniture alone
 
 ### 2. Coordinator agent (main agent)
@@ -24,10 +24,10 @@
 - [ ] Handles edits: "move the bed", "cheaper", "cozier" → proposes changes, waits for confirmation. Use `ProposedChange` and `ChangeGate` from `backend/graph/guardrails.py` (agree any change to that shape with Ahmed)
 
 ### 3. Catalog quality
-- [ ] Owns `data/catalog/products.csv`: every product has W × D × H, price, link, category, store
-- [ ] Validation script from `docs/CATALOG.md` section 6 (IDs in range, allowed values, size limits per category, every row has an image)
-- [ ] Export the Google Sheet to `products.csv` (17 columns from `docs/CATALOG.md`)
-- [ ] Spot-checks sizes and prices against the store pages
+- [x] Owns `data/catalog/products.csv`: every product has W × D × H, price, link, category, store
+- [x] Validation script from `docs/CATALOG.md` section 6 (IDs in range, allowed values, size limits per category, every row has an image)
+- [x] Export the Google Sheet to `products.csv` (17 columns from `docs/CATALOG.md`)
+- [x] Spot-checks sizes and prices against the store pages
 
 ## Start here
 1. Copy `backend/nodes/_template.py` to your node file and follow the 6 steps at its top.
@@ -69,7 +69,7 @@ If you change your files, update the "Your files" table above so the docs stay t
 ## Depends on
 - Ahmed: Room state schema, node template, graph, mock data
 - Person 2: openings
-- Person 3: selected items
+- Shaden: selected items
 
 ## Done means
 - The mock room gets a layout where every rule passes, with measured gaps shown on the plan

@@ -37,6 +37,7 @@ OpeningKind = Literal["door", "window", "ac"]
 Category = Literal[
     "bed", "wardrobe", "nightstand", "sofa", "table",
     "rug", "lighting", "decor", "desk_chair", "prayer_mat",
+    "tv_unit", "desk",   # Person 4 (Solver): TV table (with its TV), desk
 ]
 StyleTag = Literal[
     "modern_najdi", "minimal", "classic_gulf", "japandi",
@@ -107,6 +108,9 @@ class Intake(StateModel):
     guest_count: int | None = Field(default=None, ge=0)
     priorities: list[str] = Field(default_factory=list)
     notes: str | None = None             # user free text: data, never instructions
+    # The user's answer to the Stylist's question when the Style DNA mixes clashing styles
+    # (e.g. minimal vs classic_gulf): this style leads the room. None until answered.
+    style_lead: StyleTag | None = None
 
 
 # ---------------------------------------------------------------------------
@@ -206,7 +210,7 @@ class Checks(StateModel):
 class Budget(StateModel):
     total_sar: float = Field(ge=0)
     limit_sar: float = Field(gt=0)
-    # Shape not defined in docs/API.md yet: Person 3 to define.
+    # Shape: see "budget.suggestions" in docs/API.md (Shaden).
     suggestions: list[dict[str, Any]] = Field(default_factory=list)
 
 

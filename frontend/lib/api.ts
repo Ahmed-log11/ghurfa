@@ -1,0 +1,305 @@
+/**
+ * api.ts
+ *
+ * Owner: Ahmed
+ * Purpose: the one helper every screen uses to call the Ghurfa API (docs/API.md).
+ * - Base URL: NEXT_PUBLIC_API_URL (default http://localhost:8000/api).
+ * - Sends the saved token as `Authorization: Bearer <token>`.
+ * - Turns {"error": {"code", "message"}} (docs/API.md section 4) into an ApiError
+ *   whose text(lang) gives the user a message in Arabic or English.
+ */
+
+import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
+// Screen 4 (Ahmed)
+import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
+// Screen 5 (Ahmed)
+import type { DesignEvent, DoneEvent, StepEvent } from './room';
+
+export type Lang = 'ar' | 'en';
+
+export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:8000/api').replace(/\/+$/, '');
+
+// ---------- token (localStorage) ----------
+
+const TOKEN_KEY = 'ghurfa.token';
+
+/** The saved token, or null (also null on the server and where storage is blocked). */
+export function getToken(): string | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return window.localStorage.getItem(TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+/** Save the token, or remove it with null. */
+export function setToken(token: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    if (token) window.localStorage.setItem(TOKEN_KEY, token);
+    else window.localStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // storage blocked (private mode, etc.): the user just stays signed out
+  }
+}
+
+// ---------- errors (docs/API.md section 4) ----------
+
+export type ErrorCode =
+  | 'invalid_dimensions'
+  | 'invalid_image'
+  | 'low_confidence'
+  | 'no_fit'
+  | 'over_budget'
+  | 'off_topic'
+  | 'room_not_found'
+  | 'invalid_request'
+  | 'unauthorized'
+  | 'invalid_credentials'
+  | 'email_taken'
+  // client side only: no answer from the API, or an answer not in the API's error format
+  | 'network'
+  | 'unknown';
+
+const MESSAGES: Record<ErrorCode, { ar: string; en: string }> = {
+  invalid_dimensions: { ar: 'مقاس الغرفة خارج الحدود المسموحة.', en: 'The room size is out of range.' },
+  invalid_image: { ar: 'الملف مو صورة، أو حجمه كبير.', en: 'That file is not an image, or it is too large.' },
+  low_confidence: { ar: 'نحتاج صور أكثر للغرفة.', en: 'We need more photos of the room.' },
+  no_fit: { ar: 'ما لقينا ترتيب يناسب مساحة الغرفة.', en: 'We could not find a layout that fits the room.' },
+  over_budget: { ar: 'ما فيه مجموعة قطع تناسب الميزانية.', en: 'No set of pieces fits the budget.' },
+  off_topic: { ar: 'أقدر أساعدك في تصميم غرفتك بس.', en: 'I can only help with designing your room.' },
+  room_not_found: { ar: 'ما لقينا هذي الغرفة.', en: 'We could not find that room.' },
+  invalid_request: { ar: 'فيه بيانات ناقصة أو غير صحيحة.', en: 'Some details are missing or not valid.' },
+  unauthorized: { ar: 'انتهت الجلسة، سجّل دخول من جديد.', en: 'Your session has ended. Sign in again.' },
+  invalid_credentials: { ar: 'الإيميل أو كلمة المرور غير صحيحة.', en: 'Wrong email or password.' },
+  email_taken: { ar: 'فيه حساب بهذا الإيميل. سجّل دخول بدال.', en: 'An account with this email already exists. Sign in instead.' },
+  network: { ar: 'ما قدرنا نوصل للخادم. تأكد من الاتصال وجرّب مرة ثانية.', en: 'Could not reach the server. Check your connection and try again.' },
+  unknown: { ar: 'صار خطأ. جرّب مرة ثانية.', en: 'Something went wrong. Try again.' },
+};
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: ErrorCode,
+    /** The API's own English message, for logs; show users text(lang) instead. */
+    readonly serverMessage: string,
+  ) {
+    super(serverMessage || code);
+    this.name = 'ApiError';
+  }
+
+  /** The message to show the user, in their language. */
+  text(lang: Lang): string {
+    return MESSAGES[this.code][lang];
+  }
+}
+
+/** Any thrown value → a message for the user. */
+export function errorText(err: unknown, lang: Lang): string {
+  return (err instanceof ApiError ? err : new ApiError(0, 'unknown', '')).text(lang);
+}
+
+// ---------- the helper ----------
+
+type Options = {
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT' | 'DELETE';
+  /** A plain object is sent as JSON; FormData is sent as multipart (photo uploads). */
+  body?: unknown;
+  signal?: AbortSignal;
+};
+
+/**
+ * Call the API. `path` starts with "/", e.g. api<User>('/auth/me').
+ * Resolves with the JSON body (undefined for 204), or throws ApiError.
+ */
+export async function api<T>(path: string, { method = 'GET', body, signal }: Options = {}): Promise<T> {
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let payload: BodyInit | undefined;
+  if (body instanceof FormData) {
+    payload = body; // the browser sets the multipart boundary itself
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { method, headers, body: payload, signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network', String(e));
+  }
+
+  if (res.status === 204) return undefined as T;
+  const data: unknown = await res.json().catch(() => null);
+
+  if (!res.ok) {
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    const code = err?.code && err.code in MESSAGES ? (err.code as ErrorCode) : 'unknown';
+    if (code === 'unauthorized') setToken(null); // expired or revoked: forget it
+    throw new ApiError(res.status, code, err?.message ?? res.statusText);
+  }
+  return data as T;
+}
+
+// ---------- accounts (docs/API.md "Accounts" and "Rooms") ----------
+
+export type User = { id: string; name: string; email: string; created_at: string };
+export type AuthResponse = { token: string; token_type: 'bearer'; user: User };
+export type RoomSummary = {
+  id: string;
+  type: 'bedroom' | 'majlis';
+  width_cm: number;
+  length_cm: number;
+  /** Design steps done, 0-7 (7 = finished). */
+  step: number;
+  /** budget.total_sar once the Budget tool has run, else null. */
+  total_sar: number | null;
+  created_at: string;
+  updated_at: string;
+};
+
+// ---------- rooms and photos (docs/API.md "Rooms", "Photos") ----------
+
+/** POST /rooms → the new Room (201). Sizes out of range → ApiError 'invalid_dimensions'. */
+export function createRoom(body: CreateRoomRequest): Promise<Room> {
+  return api<Room>('/rooms', { method: 'POST', body });
+}
+
+/** GET /rooms/{id} → the Room, or ApiError 'room_not_found'. */
+export function getRoom(id: string, signal?: AbortSignal): Promise<Room> {
+  return api<Room>(`/rooms/${encodeURIComponent(id)}`, { signal });
+}
+
+/** POST /rooms/{id}/photos (multipart): one "images" + one "walls" field per photo, same order. */
+export function uploadPhotos(id: string, files: File[], walls: Wall[]): Promise<PhotosResponse> {
+  if (files.length !== walls.length) throw new Error('uploadPhotos: one wall per file');
+  const form = new FormData();
+  files.forEach((f) => form.append('images', f));
+  walls.forEach((w) => form.append('walls', w));
+  return api<PhotosResponse>(`/rooms/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
+}
+
+// ---------- Screen 4 (Ahmed): taste (docs/API.md "Taste") ----------
+
+/** GET /rooms/{id}/taste → the Style DNA, or null before any palette or image. */
+export function getTaste(id: string, signal?: AbortSignal): Promise<StyleDNA | null> {
+  return api<StyleDNA | null>(`/rooms/${encodeURIComponent(id)}/taste`, { signal });
+}
+
+/** POST /rooms/{id}/taste/palette with the palette's own colours → the rebuilt Style DNA. */
+export function savePalette(id: string, colors: string[]): Promise<StyleDNA> {
+  const body: PaletteRequest = { colors };
+  return api<StyleDNA>(`/rooms/${encodeURIComponent(id)}/taste/palette`, { method: 'POST', body });
+}
+
+/** POST /rooms/{id}/taste/inspiration (multipart, one "images" field per file, at most 10). Slow: ~2-3 s per image. */
+export function uploadInspiration(id: string, files: File[]): Promise<InspirationResponse> {
+  const form = new FormData();
+  files.forEach((f) => form.append('images', f));
+  return api<InspirationResponse>(`/rooms/${encodeURIComponent(id)}/taste/inspiration`, { method: 'POST', body: form });
+}
+
+// ---------- Screen 5 (Ahmed): design run (docs/API.md section 3) ----------
+
+/**
+ * POST /rooms/{id}/design and read its Server-Sent Events (EventSource only does GET).
+ * Calls onEvent for every `step` and for the `done` event, then resolves with the done data.
+ * Throws ApiError: non-2xx before the stream (like api()), 'network' if the connection drops,
+ * 'unknown' if the stream ends without `done`. An abort rethrows the AbortError.
+ */
+export async function runDesign(
+  roomId: string,
+  onEvent: (ev: DesignEvent) => void,
+  signal?: AbortSignal,
+): Promise<DoneEvent> {
+  const headers: Record<string, string> = { Accept: 'text/event-stream' };
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}/rooms/${encodeURIComponent(roomId)}/design`, { method: 'POST', headers, signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network', String(e));
+  }
+  if (!res.ok || !res.body) {
+    const data: unknown = await res.json().catch(() => null);
+    const err = (data as { error?: { code?: string; message?: string } } | null)?.error;
+    const code = err?.code && err.code in MESSAGES ? (err.code as ErrorCode) : 'unknown';
+    if (code === 'unauthorized') setToken(null);
+    throw new ApiError(res.status, code, err?.message ?? res.statusText);
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = '';
+  try {
+    for (;;) {
+      let chunk: ReadableStreamReadResult<Uint8Array>;
+      try {
+        chunk = await reader.read();
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') throw e;
+        throw new ApiError(0, 'network', String(e));
+      }
+      buffer += decoder.decode(chunk.value, { stream: !chunk.done }).replace(/\r\n?/g, '\n');
+      // One SSE message per blank line; the last piece may be incomplete, so it waits for more.
+      const blocks = buffer.split('\n\n');
+      buffer = chunk.done ? '' : blocks.pop() ?? '';
+      for (const block of blocks) {
+        let event = 'message';
+        const data: string[] = [];
+        for (const line of block.split('\n')) {
+          if (line.startsWith('event:')) event = line.slice(6).trim();
+          else if (line.startsWith('data:')) data.push(line.slice(5).trimStart());
+        }
+        if ((event !== 'step' && event !== 'done') || data.length === 0) continue;
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(data.join('\n'));
+        } catch {
+          continue; // a broken message is skipped, the run goes on
+        }
+        if (event === 'step') {
+          onEvent({ event, data: parsed as StepEvent });
+        } else {
+          const done = parsed as DoneEvent;
+          onEvent({ event: 'done', data: done });
+          return done;
+        }
+      }
+      if (chunk.done) break;
+    }
+  } finally {
+    reader.cancel().catch(() => {}); // stop reading (also after done)
+  }
+  throw new ApiError(0, 'unknown', 'The design stream ended without a done event');
+}
+
+// ---------- Assist (Ahmed): side assistant (docs/API.md "Assist") ----------
+
+/** Stable screen keys sent to /assist (backend/app/routes/assist.py SCREENS). */
+export type AssistScreen = 'setup' | 'openings' | 'questions' | 'taste' | 'work' | 'result' | 'shopping' | 'profile';
+
+/** POST /assist → the reply. Read-only help: it never changes the design. */
+export async function assist(body: { screen: AssistScreen; message: string; room_id?: string }): Promise<string> {
+  const res = await api<{ reply: string }>('/assist', { method: 'POST', body });
+  return res.reply;
+}
+
+/** Revoke the token on the server (best effort), then forget it here. */
+export async function signOut(): Promise<void> {
+  try {
+    if (getToken()) await api<void>('/auth/signout', { method: 'POST' });
+  } catch {
+    // already expired or server down: still sign out locally
+  } finally {
+    setToken(null);
+  }
+}

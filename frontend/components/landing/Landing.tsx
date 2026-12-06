@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import Journey from './Journey';
 import RoomStory from './RoomStory';
 import Gallery from './Gallery';
 import SiteNav from '../nav/SiteNav';
-import { copy, type Lang } from './content';
+import { useTranslations } from 'next-intl';
+import { useLang } from '../app/useLang';
 import { readTwist } from './twist';
 import s from './landing.module.css';
 
@@ -14,38 +15,33 @@ import s from './landing.module.css';
 const SETUP_ROUTE = '/design';
 
 export default function Landing() {
-  const [lang, setLang] = useState<Lang>('ar');
-  const t = copy[lang];
+  const { lang, dir, toggle } = useLang();
+  const t = useTranslations('landing');
+  const rules = t.raw('rules') as { k: string; t: string; b: string }[];
   const router = useRouter();
-  const dir = lang === 'ar' ? 'rtl' : 'ltr';
 
   useEffect(() => {
     const twist = readTwist();
     document.documentElement.dataset.twist = twist;
   }, []);
 
-  useEffect(() => {
-    document.documentElement.lang = lang;
-    document.documentElement.dir = dir;
-  }, [lang, dir]);
-
   const start = () => router.push(SETUP_ROUTE);
 
   return (
     <div className={s.page} dir={dir} lang={lang}>
-      <SiteNav lang={lang} onLang={() => setLang(lang === 'ar' ? 'en' : 'ar')} onStart={start} />
+      <SiteNav lang={lang} onLang={toggle} onStart={start} />
 
-      <Journey t={t} lang={lang} onCta={start} />
-      <RoomStory t={t} lang={lang} />
+      <Journey onCta={start} />
+      <RoomStory />
       <div className={s.light}>
-        <Gallery t={t} lang={lang} />
+        <Gallery />
       </div>
 
       <section id="rules" className={s.section}>
-        <p className={s.eyebrow}>{t.rulesTitle}</p>
-        <h2 className={s.sectionTitle}>{t.rulesHeading}</h2>
+        <p className={s.eyebrow}>{t('rulesTitle')}</p>
+        <h2 className={s.sectionTitle}>{t('rulesHeading')}</h2>
         <div className={s.cards}>
-          {t.rules.map((r) => (
+          {rules.map((r) => (
             <article key={r.t} className={s.card}>
               <span className={s.cardKey}>{r.k}</span>
               <h3 className={s.cardTitle}>{r.t}</h3>
@@ -56,21 +52,21 @@ export default function Landing() {
       </section>
 
       {/* Photo band: the last push before the CTA */}
-      <section className={s.band} aria-label={t.finalTitle}>
+      <section className={s.band} aria-label={t('finalTitle')}>
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/landing/band/cozy-room.webp" alt="" className={s.bandImg} loading="lazy" decoding="async" />
         <div className={s.bandShade} aria-hidden="true" />
         <div className={s.bandText}>
-          <p className={s.bandEyebrow}>{t.bandEyebrow}</p>
-          <h2 className={s.bandTitle}>{t.finalTitle}</h2>
-          <p className={s.heroBody}>{t.finalBody}</p>
-          <button type="button" className={s.cta} onClick={start}>{t.nav.cta}</button>
+          <p className={s.bandEyebrow}>{t('bandEyebrow')}</p>
+          <h2 className={s.bandTitle}>{t('finalTitle')}</h2>
+          <p className={s.heroBody}>{t('finalBody')}</p>
+          <button type="button" className={s.cta} onClick={start}>{t('hero.cta')}</button>
         </div>
       </section>
 
       <footer className={s.footer}>
-        <span>{t.footer}</span>
-        <span>{t.credit}</span>
+        <span>{t('footer')}</span>
+        <span>{t('credit')}</span>
       </footer>
     </div>
   );

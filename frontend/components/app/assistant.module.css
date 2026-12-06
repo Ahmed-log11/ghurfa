@@ -37,3 +37,7 @@
   .fab { bottom: 18px; inset-inline-end: 18px; }
   .panel { inset-inline: 12px; bottom: 88px; width: auto; }
 }
+
+/* Arabic: slightly larger text */
+:global([lang='ar']) .context { font-size: 13px; }
+:global([lang='ar']) .bot, :global([lang='ar']) .me { font-size: 15px; line-height: 1.7; }
