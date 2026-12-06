@@ -13,11 +13,14 @@ The work is done by backend/tools/solver (placement search + design rules). This
 turns the GraphState into a solver call, keeps the best of MAX_RETRIES runs, and tells
 screen 5 what happened. No LLM: positions and rule results come only from the solver.
 Product sizes are never changed here; a piece that does not fit is reported, and the
-Coordinator asks the Stylist for a smaller one: those lines come from
-coordinator.conflict_lines() and carry the label "Coordinator" (docs/API.md section 3).
+Coordinator decides what the Stylist should look for again (conflict_agent.resolve_conflicts:
+Claude picks which piece gives way, from the user's priorities; the Stylist still picks every
+product). Without Claude, coordinator.conflict_lines() says it and every Solver request goes to
+the Stylist. Those lines carry the label "Coordinator" (docs/API.md section 3).
 When the graph comes back with the same pieces (the Stylist found nothing smaller, or picked
 the same pieces again), the layout is not searched again: the result of the earlier try in
-this design run is reused (a solve is deterministic), the Coordinator says once that the
+this design run is reused (a solve is deterministic, and Claude is not asked again), the
+Coordinator says once that the
 closest layout is kept, and the same requests go back to the Stylist instead of a repeated
 "does not fit" line. This saves a full search (about half a minute in a tight room) per try.
 """
@@ -29,7 +32,8 @@ from collections import OrderedDict
 
 from backend.graph.events import STEP_TEXT_MAX, step
 from backend.graph.state import GraphState, node_update
-from backend.nodes.coordinator import LABEL as COORDINATOR, conflict_lines
+from backend.nodes import conflict_agent
+from backend.nodes.coordinator import LABEL as COORDINATOR
 from backend.tools.solver.placement import solve
 
 NODE = "solver"
@@ -64,15 +68,14 @@ def _best_layout(room: dict) -> dict:
     return best
 
 
-def _summary(room, res: dict) -> list[tuple[str, str]]:
-    """(label, text) for screen 5: the Solver's line, then the Coordinator's request to the
-    Stylist for each piece that does not fit (at most 3)."""
+def _summary(res: dict, plan: conflict_agent.Plan) -> list[tuple[str, str]]:
+    """(label, text) for screen 5: the Solver's line, then what the Coordinator decided."""
     checks = res["room"]["checks"]
     if checks["all_rules_pass"]:
         n = len(checks["rules"])
         return [(LABEL, f"Everything fits: all {n} design rules pass.")]
     lines = [(LABEL, f"Some pieces do not fit yet ({len(checks['failed'])} rules fail).")]
-    lines += [(COORDINATOR, t) for t in conflict_lines(room, res["fit_requests"][:MAX_RETRIES])]
+    lines += [(COORDINATOR, t) for t in plan.lines]
     if len(lines) == 1:
         lines.append((LABEL, "Failed: " + ", ".join(checks["failed"])))
     return lines
@@ -119,13 +122,17 @@ def solver(state: GraphState) -> dict:
 
     res = _best_layout(room.model_dump(by_alias=True))
     placed = res["room"]
-    requests = [r.as_dict() for r in res["fit_requests"]]
+    plan = conflict_agent.Plan([], [])
+    if not placed["checks"]["all_rules_pass"]:
+        plan = conflict_agent.resolve_conflicts(room, placed, res["fit_requests"],
+                                                conflict_agent.get_llm())
+    requests = list(plan.requests)
     with _lock:
         _cache[key] = {"items": placed["items"], "checks": placed["checks"], "requests": requests}
         _cache.move_to_end(key)
         while len(_cache) > CACHE_SIZE:
             _cache.popitem(last=False)
-    events = [step(NODE, label, fit(t)) for label, t in _summary(room, res)]
+    events = [step(NODE, label, fit(t)) for label, t in _summary(res, plan)]
     out = node_update(NODE, room, events=events, items=placed["items"], checks=placed["checks"])
     return _with_fit_requests(state, out, requests)
 

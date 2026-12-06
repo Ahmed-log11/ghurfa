@@ -16,14 +16,17 @@ Where the Coordinator works (Ahmed's graph, backend/graph/graph.py):
    saved by POST /rooms/{id}/intake (screen 3, or the chat), makes sure the Room has an
    Intake, and tells screen 5 what the design is for and what was not answered.
 2. Conflicts between the Solver and the Stylist: the graph loops Solver -> Stylist on its own.
-   conflict_lines() turns the Solver's "does not fit" requests into what the Coordinator says
-   on screen 5 ("The 200 cm wardrobe does not fit. Asking the Stylist for one under 160 cm,
-   same style."). The Solver node emits them with the label "Coordinator" (docs/API.md
-   section 3). A size no catalog product reaches is said plainly, never asked for.
-3. Edits: POST /rooms/{id}/edit and /edit/confirm (backend/app/routes/design.py), with
-   backend/tools/edits.py and ChangeGate from backend/graph/guardrails.py.
+   When pieces do not fit, the Coordinator agent (backend/nodes/conflict_agent.py, Claude)
+   decides what the Stylist should look for again, from the user's priorities, and says why.
+   Without Claude, conflict_lines() below says it and every Solver request goes to the Stylist
+   ("The 200 cm wardrobe does not fit. Asking the Stylist for one under 160 cm, same style.").
+   The Solver node emits these lines with the label "Coordinator" (docs/API.md section 3).
+   A size no catalog product reaches is said plainly, never asked for.
+3. Edits: POST /rooms/{id}/edit and /edit/confirm (backend/app/routes/design.py), the agent in
+   backend/nodes/coordinator_agent.py, and ChangeGate from backend/graph/guardrails.py.
 
-No LLM here: every number comes from the Room state, the catalog or the Solver.
+No LLM in this file: the intake summary and conflict_lines() use the Room state, the catalog and
+the Solver only.
 """
 
 from __future__ import annotations
