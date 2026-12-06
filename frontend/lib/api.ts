@@ -14,6 +14,12 @@ import type { CreateRoomRequest, PhotosResponse, Room, Wall } from './room';
 import type { InspirationResponse, PaletteRequest, StyleDNA } from './room';
 // Screen 5 (Ahmed)
 import type { DesignEvent, DoneEvent, StepEvent } from './room';
+// Screen 2 and screen 6 render tab (Basma)
+import type { Opening, Photo, RenderResponse } from './room';
+// Screens 3 and 6 (Raghad)
+import type { ConfirmResponse, EditResponse, IntakeAnswers, IntakeResponse } from './room';
+// Screen 7 (Shaden)
+import type { ShoppingList, SwapRequest, SwapResponse } from './room';
 
 export type Lang = 'ar' | 'en';
 
@@ -184,6 +190,53 @@ export function uploadPhotos(id: string, files: File[], walls: Wall[]): Promise<
   return api<PhotosResponse>(`/rooms/${encodeURIComponent(id)}/photos`, { method: 'POST', body: form });
 }
 
+// ---------- Screen 2 (Basma): openings and wall corners (docs/API.md "Photos") ----------
+
+/** PATCH /rooms/{id}/openings → the saved list (every opening in it becomes confirmed). */
+export function saveOpenings(id: string, openings: Opening[]): Promise<Opening[]> {
+  return api<Opening[]>(`/rooms/${encodeURIComponent(id)}/openings`, { method: 'PATCH', body: { openings } });
+}
+
+/** PATCH /rooms/{id}/photos/{photo_id}/corners → the updated photo. Corners in pixels of the saved photo. */
+export function saveCorners(id: string, photoId: string, corners: [number, number][]): Promise<Photo> {
+  return api<Photo>(`/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/corners`,
+    { method: 'PATCH', body: { corners } });
+}
+
+/**
+ * GET /rooms/{id}/photos/{photo_id}/image → an object URL for <img> (owner only, so it needs the
+ * sign-in token, which an <img src> cannot send). Call URL.revokeObjectURL when done.
+ */
+export function photoImageUrl(id: string, photoId: string, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/photos/${encodeURIComponent(photoId)}/image`, signal);
+}
+
+/** An owner-only image route → an object URL for <img> (an <img src> cannot send the sign-in token). */
+async function imageUrl(path: string, signal?: AbortSignal): Promise<string> {
+  const token = getToken();
+  let res: Response;
+  try {
+    res = await fetch(`${API_URL}${path}`, { headers: token ? { Authorization: `Bearer ${token}` } : {}, signal });
+  } catch (e) {
+    if (e instanceof DOMException && e.name === 'AbortError') throw e;
+    throw new ApiError(0, 'network', String(e));
+  }
+  if (!res.ok) throw new ApiError(res.status, res.status === 401 ? 'unauthorized' : 'unknown', res.statusText);
+  return URL.createObjectURL(await res.blob());
+}
+
+// ---------- Screen 6 render tab (Basma) ----------
+
+/** POST /rooms/{id}/render → a new render of the user's room (slow: up to a minute; costs one image). */
+export function makeRender(id: string): Promise<RenderResponse> {
+  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render`, { method: 'POST' });
+}
+
+/** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */
+export function renderImageUrl(id: string, renderId: string, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/renders/${encodeURIComponent(renderId)}/image`, signal);
+}
+
 // ---------- Screen 4 (Ahmed): taste (docs/API.md "Taste") ----------
 
 /** GET /rooms/{id}/taste → the Style DNA, or null before any palette or image. */
@@ -302,4 +355,41 @@ export async function signOut(): Promise<void> {
   } finally {
     setToken(null);
   }
+}
+
+// ---------- Screens 3 and 6 (Raghad): intake, edits, 3D models ----------
+
+/** POST /rooms/{id}/intake → the saved intake and the questions still unanswered. */
+export function saveIntake(id: string, body: IntakeAnswers): Promise<IntakeResponse> {
+  return api<IntakeResponse>(`/rooms/${encodeURIComponent(id)}/intake`, { method: 'POST', body });
+}
+
+/** POST /rooms/{id}/edit: one chat message. Nothing changes until confirmEdit (or a "yes" message). */
+export function sendEdit(id: string, message: string): Promise<EditResponse> {
+  return api<EditResponse>(`/rooms/${encodeURIComponent(id)}/edit`, { method: 'POST', body: { message } });
+}
+
+/** POST /rooms/{id}/edit/confirm: the user's yes (accept) or no to the change waiting. */
+export function confirmEdit(id: string, accept: boolean): Promise<ConfirmResponse> {
+  return api<ConfirmResponse>(`/rooms/${encodeURIComponent(id)}/edit/confirm`, { method: 'POST', body: { accept } });
+}
+
+/** GET /products/{id}/model: a .glb at the catalog size (metres, centred, on the floor). No sign-in. */
+export const productModelUrl = (productId: string) => `${API_URL}/products/${encodeURIComponent(productId)}/model`;
+
+// ---------- Screen 7 (Shaden): shopping (docs/API.md "Design": /rooms/{id}/shopping) ----------
+
+/** GET /rooms/{id}/shopping → the priced list grouped by store, with cheaper swaps near the budget. */
+export function getShopping(id: string, signal?: AbortSignal): Promise<ShoppingList> {
+  return api<ShoppingList>(`/rooms/${encodeURIComponent(id)}/shopping`, { signal });
+}
+
+/**
+ * POST /rooms/{id}/shopping/swap → saved right away (the click is the confirmation).
+ * ApiError 'no_fit' (409): the alternative does not fit the layout; 'invalid_request' (422):
+ * the swap breaks a rule (other style, not cheaper, a piece the user owns...).
+ */
+export function swapProduct(id: string, productId: string, alternativeId: string): Promise<SwapResponse> {
+  const body: SwapRequest = { product_id: productId, alternative_id: alternativeId };
+  return api<SwapResponse>(`/rooms/${encodeURIComponent(id)}/shopping/swap`, { method: 'POST', body });
 }

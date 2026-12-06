@@ -39,16 +39,6 @@ export default function StepQuestions({ st, set, lang }: StepProps) {
             ))}
           </div>
         </div>
-
-        <div className={s.card} style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-            <span style={{ fontSize: 15, fontWeight: 500 }}>{t('qPrayer')}</span>
-            <span className={s.small} style={{ fontSize: 13 }}>{t('qPrayerSub')}</span>
-          </div>
-          <button type="button" role="switch" aria-checked={st.prayer} aria-label={t('qPrayer')} className={s.switch} onClick={() => set({ prayer: !st.prayer })}>
-            <span className={s.knob} />
-          </button>
-        </div>
       </div>
       <p className={s.note}>{t('qChatHint')}</p>
     </div>

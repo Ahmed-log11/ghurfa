@@ -2,7 +2,8 @@
 photos.py
 
 Owner: Person 2 (Vision)
-Purpose: POST /rooms/{id}/photos, PATCH /rooms/{id}/photos/{photo_id}/corners,
+Purpose: POST /rooms/{id}/photos, GET /rooms/{id}/photos/{photo_id}/image, GET /rooms/{id}/renders/{render_id}/image,
+PATCH /rooms/{id}/photos/{photo_id}/corners,
 PATCH /rooms/{id}/openings, POST /rooms/{id}/render.
 Writes (Room state): photos, openings, renders
 
@@ -10,12 +11,15 @@ POST /photos   screen 1: the user uploads one photo per wall (multipart: `images
                `walls` value per image). Photos are saved, then the room_scout node finds the
                openings. If it is unsure about a wall, the answer asks for another photo of it,
                at most 3 times per wall (docs/API.md retry limit).
+GET /image     screen 2: the saved photo, owner only (the browser cannot read data/uploads itself).
 PATCH /corners screen 2: the 4 corners of the photographed wall, tapped by the user (top-left,
                top-right, bottom-right, bottom-left, in pixels). The render uses them to find
-               the real camera, so furniture lands at its real size against the wall.
+               the real camera, so furniture lands at its real size against the wall. The room
+               scout then runs again, so each door and window lands on the wall it is really on.
 PATCH /openings screen 2: the user's corrected list of openings. Every opening in it counts as
                confirmed, and room_scout never moves a confirmed opening again.
 POST /render   screen 6: runs the render node on the current design and returns the new render.
+GET /renders/{render_id}/image   screen 6: the saved render image, owner only.
 
 Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped on save.
 """
@@ -28,6 +32,7 @@ from typing import get_args
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import FileResponse
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field, ValidationError
 
@@ -150,8 +155,34 @@ async def upload_photos(
     return PhotosResponse(openings=room.openings, needs_more_photos=asking, message=message)
 
 
+@router.get("/photos/{photo_id}/image", response_class=FileResponse,
+            responses={200: {"content": {"image/jpeg": {}}}, **_ERRORS})
+def photo_image(room_id: str, photo_id: str, user: User = Depends(current_user)) -> FileResponse:
+    """The saved photo itself, for screen 2 (tap the wall corners). Only the room's owner gets it."""
+    room = _room(room_id, user)
+    photo = next((p for p in room.photos if p.id == photo_id), None)
+    path = scout.photo_path(photo) if photo else None
+    if path is None or not path.exists():
+        raise ApiError(404, "room_not_found", f"No photo {photo_id} in this room")
+    return FileResponse(path, headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/renders/{render_id}/image", response_class=FileResponse,
+            responses={200: {"content": {"image/png": {}}}, **_ERRORS})
+def render_image(room_id: str, render_id: str, user: User = Depends(current_user)) -> FileResponse:
+    """A saved render, for screen 6's render tab. Only the room's owner gets it."""
+    room = _room(room_id, user)
+    if not any(r.id == render_id for r in room.renders):
+        raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
+    path = render_node.renders_dir() / room.id / f"{render_id}.png"
+    if not path.exists():
+        raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
 @router.patch("/photos/{photo_id}/corners", response_model=Photo, responses=_ERRORS)
-def update_corners(room_id: str, photo_id: str, body: CornersUpdate, user: User = Depends(current_user)) -> Photo:
+def update_corners(room_id: str, photo_id: str, body: CornersUpdate, detector=Depends(detector_dep),
+                   user: User = Depends(current_user)) -> Photo:
     room = _room(room_id, user)
     if not any(p.id == photo_id for p in room.photos):
         raise ApiError(422, "invalid_request", f"No photo {photo_id} in this room")
@@ -163,6 +194,9 @@ def update_corners(room_id: str, photo_id: str, body: CornersUpdate, user: User 
             raise ApiError(422, "invalid_request", "Each corner must be on the photo")
     photos = [p.model_copy(update={"corners": body.corners}) if p.id == photo_id else p for p in room.photos]
     saved = store.save_room(room.model_copy(update={"photos": photos}))
+    # this runs the room scout again: with the corners, each door and window lands on its real wall
+    # (openings the user confirmed are kept as they are)
+    saved = store.save_room(scout.room_scout(initial_state(saved), detector)["room"])
     return next(p for p in saved.photos if p.id == photo_id)
 
 

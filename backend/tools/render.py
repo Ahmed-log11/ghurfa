@@ -146,8 +146,9 @@ def _pose(H: np.ndarray, f: float, cx: float, cy: float) -> tuple[np.ndarray, np
     return U @ Vt, t                                                 # nearest true rotation
 
 
-def _refine(cam: Camera, P: np.ndarray, taps: np.ndarray, f_guess: float) -> Camera:
-    """Nudge the camera (turn, position, lens) until the corners land as close to the taps as possible."""
+def _refine(cam: Camera, P: np.ndarray, taps: np.ndarray, f_guess: float, keep_lens: bool = False) -> Camera:
+    """Nudge the camera (turn, position, lens) until the corners land as close to the taps as possible.
+    keep_lens: only turn and move it; the lens stays cam.f."""
     from scipy.optimize import least_squares
     from scipy.spatial.transform import Rotation
 
@@ -163,6 +164,10 @@ def _refine(cam: Camera, P: np.ndarray, taps: np.ndarray, f_guess: float) -> Cam
         return np.concatenate([u - taps[:, 0], v - taps[:, 1], [lens]])
 
     x0 = np.concatenate([np.zeros(3), eye0, [math.log(cam.f / f_guess)]])
+    if keep_lens:
+        lens = x0[6]
+        fit = least_squares(lambda x: residuals(np.append(x, lens))[:-1], x0[:6])
+        return build(np.append(fit.x, lens))
     fit = least_squares(residuals, x0, bounds=([-np.inf] * 6 + [math.log(0.5)], [np.inf] * 6 + [math.log(2)]))
     return build(fit.x)
 
@@ -209,20 +214,33 @@ def camera_from_corners(corners: list[tuple[float, float]], wall: Wall, room: Ro
             best = (score, error, cam)
     if best is None:
         return None
-    cam = _refine(best[2], corners3d, img_pts, f_guess)
+    def fits(cam: Camera) -> bool:
+        """The corners come back where they were tapped, and the phone stands inside the room,
+        in front of the wall."""
+        u, v, depth = cam.project(corners3d)
+        error = np.hypot(u - img_pts[:, 0], v - img_pts[:, 1]).max()
+        eye = -cam.R.T @ cam.T
+        inside = (-CAMERA_MARGIN_CM <= eye[0] <= room.width_cm + CAMERA_MARGIN_CM
+                  and -CAMERA_MARGIN_CM <= eye[1] <= room.length_cm + CAMERA_MARGIN_CM and 0 < eye[2] < room.height_cm)
+        return not (depth <= 0).any() and error <= 0.03 * max(size) and (eye - left) @ inward > 0 and inside
 
-    # this checks the answer: the corners come back where they were tapped, and the phone
-    # stands inside the room, in front of the wall
-    u, v, depth = cam.project(corners3d)
-    error = np.hypot(u - img_pts[:, 0], v - img_pts[:, 1]).max()
-    best = (0.0, error, cam)
-    _, error, cam = best
-    eye = -cam.R.T @ cam.T
-    inside = (-CAMERA_MARGIN_CM <= eye[0] <= room.width_cm + CAMERA_MARGIN_CM
-              and -CAMERA_MARGIN_CM <= eye[1] <= room.length_cm + CAMERA_MARGIN_CM and 0 < eye[2] < room.height_cm)
-    if (depth <= 0).any() or error > 0.03 * max(size) or (eye - left) @ inward <= 0 or not inside:
-        return None
-    return cam
+    cam = _refine(best[2], corners3d, img_pts, f_guess)
+    if fits(cam):
+        return cam
+
+    # this handles a photo that looks almost straight at the wall: then many lenses fit the corners
+    # equally well (a wide lens close up looks like a narrow lens far away), so the corners alone
+    # cannot tell. The room can: the phone must stand inside it. Of the lenses that fit and keep the
+    # phone in the room, the one nearest a typical phone lens wins. (Estate photos are often taken
+    # with a wide lens from the back of the room.)
+    found = []
+    for f in f_guess * np.exp(np.linspace(math.log(0.4), math.log(2), 41)):
+        Rc, t = _pose(H, f, cx, cy)
+        R = Rc @ to_room
+        cam = _refine(Camera(R, t - R @ left, float(f), cx, cy), corners3d, img_pts, f_guess, keep_lens=True)
+        if fits(cam):
+            found.append((abs(math.log(f / f_guess)), cam))
+    return min(found, key=lambda x: x[0])[1] if found else None
 
 
 def camera(wall: Wall, room: RoomInfo, size: tuple[int, int],

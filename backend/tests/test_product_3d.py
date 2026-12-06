@@ -204,3 +204,26 @@ def test_post_makes_the_real_model_then_get_returns_it(catalog, monkeypatch, sig
     assert r.headers["x-model-kind"] == "trellis"
     client.post("/api/products/p_2008/model")
     assert len(calls) == 1                                     # already real: not paid again
+
+
+def test_post_stops_at_the_limit(catalog, monkeypatch, signed_in):
+    monkeypatch.setenv("FAL_KEY", "k")
+    monkeypatch.setenv("GHURFA_TRELLIS_LIMIT", "1")
+    gen, calls = fake_trellis()
+    monkeypatch.setattr(p3d, "generate_glb", gen)
+    p3d.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    (p3d.MODELS_DIR / "p_0001.glb").write_bytes(b"glTF")            # one real model already paid for
+    r = TestClient(app).post("/api/products/p_2008/model")
+    body = r.json()
+    assert r.status_code == 200 and calls == []                       # nothing paid
+    assert body["limit_reached"] is True and body["upgrading"] is False and "limit" in body["message"]
+    assert TestClient(app).get("/api/products/p_2008/model").headers["x-model-kind"] == "box"   # still a box
+
+
+def test_render_pastes_the_front_photo(catalog):
+    from backend.tools import render as rt
+
+    (catalog / "3d_inputs.csv").write_text("product_id,image_3d,image_box\np_2008,p_2008.jpg,p_2008_b.jpg\n")
+    Image.new("RGB", (40, 30), (0, 200, 0)).save(catalog / "images" / "p_2008_b.jpg")
+    r, g, b = rt.front_image("p_2008").getpixel((0, 0))
+    assert g > 180 and r < 30 and b < 30                       # the green front photo, not the main one

@@ -5,8 +5,12 @@ import { useTranslations } from 'next-intl';
 import AssistantFab from '@/components/app/AssistantFab';
 import { useLang } from '@/components/app/useLang';
 import { ApiError, createRoom, errorText, getRoom, uploadPhotos } from '@/lib/api';
+// Screen 2 (Basma)
+import { saveOpenings } from '@/lib/api';
 // Assist (Ahmed)
 import type { AssistScreen } from '@/lib/api';
+// Screen 3 (Raghad)
+import { saveIntake } from '@/lib/api';
 import { initialState, isMockRoom, ROOM_TYPES, stateFromRoom, TYPE_NAMES, WALLS, type FlowState } from './state';
 import StepRoom from './steps/StepRoom';
 import StepOpenings from './steps/StepOpenings';
@@ -107,7 +111,7 @@ export default function DesignFlow() {
       if (st.photos.length < 2) return t('photosError');
       if (live && !st.backendRoom && !ROOM_TYPES[st.type]) return t('typeError');
     }
-    if (st.step === 2 && st.openings.some((o) => !o.confirmed)) return t('openingsError');
+    if (st.step === 2 && !st.backendRoom && st.openings.some((o) => !o.confirmed)) return t('openingsError'); // Screen 2 (Basma): mock rooms only
     // Screen 4 (Ahmed): palette and images are saved when picked/added (StepTaste), so Continue only checks.
     if (st.step === 4 && st.backendRoom) {
       if (st.tasteBusy) return t('tasteBusyError');
@@ -142,6 +146,24 @@ export default function DesignFlow() {
     return true;
   };
 
+  // Screen 2 (Basma)
+  /** Step 2 → backend: save the user's list of openings (all count as confirmed). Throws ApiError. */
+  const saveStep2 = async (): Promise<boolean> => {
+    const room = st.backendRoom;
+    if (!room || st.openingsDraft == null) return true;
+    const saved = await saveOpenings(room.id, st.openingsDraft);
+    set({ backendRoom: { ...room, openings: saved }, openingsDraft: saved });
+    return true;
+  };
+
+  // Screen 3 (Raghad)
+  /** Step 3 → backend: save the taps (option indices + budget). Throws ApiError. */
+  const saveStep3 = async (): Promise<void> => {
+    const room = st.backendRoom!;
+    const res = await saveIntake(room.id, { who: st.who, budget: st.budget, priorities: st.prios });
+    set({ backendRoom: { ...room, intake: res.intake } });
+  };
+
   const next = async () => {
     if (busy) return;
     if (st.step >= 7) { window.location.assign('/profile#rooms'); return; }
@@ -159,6 +181,32 @@ export default function DesignFlow() {
       setWarning(null);
       try {
         if (!(await saveStep1())) return;
+      } catch (e) {
+        setError(errorText(e, lang));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    // Screen 2 (Basma)
+    if (st.step === 2 && st.backendRoom) {
+      setBusy(true);
+      setError(null);
+      try {
+        if (!(await saveStep2())) return;
+      } catch (e) {
+        setError(errorText(e, lang));
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
+    // Screen 3 (Raghad): same busy / error handling as step 1.
+    if (st.step === 3 && st.backendRoom) {
+      setBusy(true);
+      setError(null);
+      try {
+        await saveStep3();
       } catch (e) {
         setError(errorText(e, lang));
         return;

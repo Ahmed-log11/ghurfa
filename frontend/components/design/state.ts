@@ -7,6 +7,12 @@
 import type { Room, RoomType, Wall } from '@/lib/room';
 // Screen 4 (Ahmed)
 import type { StyleDNA } from '@/lib/room';
+// Screen 2 (Basma)
+import type { Opening as BackendOpening } from '@/lib/room';
+// Screens 3 and 6 (Raghad)
+import type { Category, Intake } from '@/lib/room';
+// Screen 7 (Shaden)
+import type { ShoppingList } from '@/lib/room';
 
 /** Photo slot i on step 1 is this wall. */
 export const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
@@ -51,6 +57,12 @@ export type FlowState = {
   // Screen 5 (Ahmed)
   /** POST /design is streaming: Back and the step rail are locked */
   designRunning: boolean;
+  // Screen 2 (Basma): real rooms only (mock rooms keep using `openings` above)
+  /** the user's edited list of openings, saved with PATCH /openings on Continue; null = not loaded yet */
+  openingsDraft: BackendOpening[] | null;
+  // Screen 7 (Shaden): shopping, real rooms only (mock rooms keep ITEMS / TOTAL)
+  /** the last GET /shopping or swap answer; null = not loaded yet */
+  shopping: ShoppingList | null;
 };
 
 export const PALETTES = [
@@ -159,6 +171,7 @@ export function stateFromRoom(room: Room, step: number | null): FlowState {
     photos: Array(slots).fill(''),
     photoFiles: Array(slots).fill(null),
     backendRoom: room,
+    ...intakeFields(room.intake), // Screen 3 (Raghad)
   };
 }
 
@@ -192,8 +205,41 @@ export function initialState(roomId: string | null, step: number | null): FlowSt
     tasteBusy: false,
     // Screen 5 (Ahmed)
     designRunning: false,
+    // Screen 2 (Basma)
+    openingsDraft: null,
+    // Screen 7 (Shaden)
+    shopping: null,
     work: reached >= 6 ? 5 : 0,
   };
 }
 
 export const money = (n: number, lang: 'ar' | 'en') => `${n.toLocaleString('en-US')} ${lang === 'ar' ? 'ر.س' : 'SAR'}`;
+
+// ---------- Screen 3 (Raghad): intake questions ----------
+
+/** Option values, same order as the chips (backend/nodes/intake_questions.py QUESTIONS). */
+export const WHO_VALUES = ['me', 'couple', 'kids', 'guests'] as const;
+export const PRIO_VALUES = ['storage', 'cozy', 'work_desk', 'lighting', 'space'] as const;
+
+/** The saved intake → the screen's taps. Unanswered parts keep the screen's defaults. */
+export function intakeFields(intake: Intake | null | undefined): Partial<FlowState> {
+  if (!intake) return {};
+  const idx = (values: readonly string[], picked: string[]) =>
+    picked.map((v) => values.indexOf(v)).filter((i) => i >= 0);
+  const out: Partial<FlowState> = {};
+  const who = idx(WHO_VALUES, intake.users ? intake.users.split(',') : []);
+  if (who.length) out.who = who;
+  const prios = idx(PRIO_VALUES, intake.priorities);
+  if (prios.length) out.prios = prios;
+  if (intake.budget_sar != null) out.budget = intake.budget_sar;
+  return out;
+}
+
+// ---------- Screen 6 (Raghad): the real design ----------
+
+/** Colour of a piece on the plan and in 3D (the catalog has no colour field). */
+export const CATEGORY_COLORS: Record<Category, string> = {
+  bed: '#B8916A', wardrobe: '#E6DCC4', nightstand: '#8C6B4A', sofa: '#B8924A', table: '#C9A97E',
+  rug: '#8F9C6A', lighting: '#3E3226', decor: '#A3B27C', desk_chair: '#5F6B45', prayer_mat: '#C9A45C',
+  tv_unit: '#4A3B2A', desk: '#C9A97E',
+};

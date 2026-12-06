@@ -608,6 +608,48 @@ def test_fit_request_finds_a_smaller_product_in_the_same_style(room, tmp_path, m
     assert ("p_3003", 3, 105, 1000) in tried                      # at catalog size and price
 
 
+SMALL_WARDROBES = [
+    row("p_3003", "wardrobe", 105, 55, 1000, "scandinavian", h=200),
+    row("p_3004", "wardrobe", 100, 50, 800, "minimal", h=200),
+]
+
+
+def test_fit_request_keeps_the_best_in_space_when_the_solver_cannot_confirm(room, tmp_path, monkeypatch):
+    """Another piece still does not fit, so no single swap passes every rule: keep the best
+    product within the free space (same ranking) and let the next layout decide."""
+    mock_plus(tmp_path, SMALL_WARDROBES)
+    monkeypatch.setattr(selection, "try_product",
+                        lambda room_dict, product, replace_index=None: {"fits": False, "failed": ["inside_room"], "room": room_dict})
+    ans = answer_fit_request(room, FitRequestIn(item_index=3, category="wardrobe", max_w_cm=110, max_d_cm=60))
+    ranked = answer_fit_request(room, FitRequestIn(item_index=3, category="wardrobe", max_w_cm=110, max_d_cm=60),
+                                check_with_solver=False)
+    assert ans.product_id == ranked.product_id and ans.product_id in {"p_3003", "p_3004"}
+    assert ans.solver_ok is False and len(ans.checked) == 2 and "next layout decides" in ans.message
+
+
+def test_several_fit_requests_are_answered_together_without_the_solver(room, tmp_path, monkeypatch):
+    mock_plus(tmp_path, SMALL_WARDROBES + [row("p_3005", "bed", 140, 190, 1500, "modern_najdi", room_type="bedroom")])
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: pytest.fail("checked by the next Solver run"))
+    reqs = [{"item_index": 0, "category": "bed", "max_w_cm": 150, "max_d_cm": 200},
+            {"item_index": 3, "category": "wardrobe", "max_w_cm": 110, "max_d_cm": 60}]
+    out = stylist({**initial_state(room), "fit_requests": reqs})
+    items = out["room"].items
+    assert items[0].product_id == "p_3005" and items[3].product_id in {"p_3003", "p_3004"}
+    assert items[0].x_cm is None and items[3].x_cm is None       # unplaced: the Solver places them
+    assert out["fit_requests"] == []
+    assert sum(t.startswith("Swapped the ") for t in texts(out)) == 2
+
+
+def test_one_fit_request_is_still_checked_with_the_solver(room, tmp_path, monkeypatch):
+    mock_plus(tmp_path, SMALL_WARDROBES)
+    tried = []
+    monkeypatch.setattr(selection, "try_product", lambda room_dict, product, replace_index=None: (
+        tried.append(product["product_id"]) or {"fits": True, "failed": [], "room": room_dict}))
+    out = stylist({**initial_state(room), "fit_requests": [
+        {"item_index": 3, "category": "wardrobe", "max_w_cm": 110, "max_d_cm": 60}]})
+    assert len(tried) == 1 and out["room"].items[3].product_id == tried[0]
+
+
 def test_fit_request_with_nothing_that_fits(room, monkeypatch):
     monkeypatch.setattr(selection, "try_product", lambda *a, **k: pytest.fail("no candidate to try"))
     ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=100, max_d_cm=150))
@@ -718,3 +760,29 @@ def test_fallback_keeps_a_clashing_piece_when_the_match_costs_too_much(room, tmp
     no_wood = room.model_copy(update={"style_dna": room.style_dna.model_copy(update={"materials": []})})
     p, _ = fallback_picks(no_wood)   # no liked wood tone, so only the price guard decides
     assert "p_3001" not in ids_of(p, "nightstand")
+
+
+def test_single_bed_for_a_couple_is_rejected(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "bed", 90, 190, 900, "modern_najdi", room_type="bedroom")])
+    single = [{"product_id": "p_3001", "reason": "Compact bed"}] + [p for p in GOOD if p["product_id"] != "p_0001"]
+    check = check_selection(room, picks(single))   # the sample room is for a couple
+    assert not check.ok and any("bed too narrow for couple" in p for p in check.problems), check.problems
+
+
+def test_fit_request_never_offers_a_single_bed_to_a_couple(room, tmp_path, monkeypatch):
+    mock_plus(tmp_path, [row("p_3001", "bed", 90, 190, 900, "modern_najdi", room_type="bedroom"),
+                         row("p_3002", "bed", 140, 190, 1500, "modern_najdi", room_type="bedroom")])
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: {"fits": False, "failed": ["x"], "room": {}})
+    ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=150, max_d_cm=200))
+    assert ans.product_id == "p_3002"
+    narrow = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=120, max_d_cm=200))
+    assert narrow.product_id is None   # no double bed fits: say so (the Coordinator decides what gives way)
+
+
+def test_fit_request_only_offers_smaller_pieces(room, tmp_path, monkeypatch):
+    """The same space asked for again: a same-size bed would fail the same way."""
+    mock_plus(tmp_path, [row("p_3001", "bed", 168, 212, 2500, "modern_najdi", room_type="bedroom"),   # same size as p_0001
+                         row("p_3002", "bed", 160, 200, 2000, "modern_najdi", room_type="bedroom")])
+    monkeypatch.setattr(selection, "try_product", lambda *a, **k: {"fits": False, "failed": ["x"], "room": {}})
+    ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=200, max_d_cm=220))
+    assert ans.product_id == "p_3002"

@@ -36,6 +36,7 @@ CONFIDENCE_THRESHOLD = 0.75
 MERGE_OVERLAP = 0.5
 # Openings narrower than this are noise (a light switch, a frame edge).
 MIN_WIDTH_CM = 20
+WALL_MARGIN_CM = 15         # a line may hit a wall this far past its end (taps are not exact)
 
 # YOLO class names -> our opening kinds. Extend when the dataset gets new names.
 CLASS_TO_KIND: dict[str, OpeningKind] = {
@@ -80,6 +81,11 @@ class PhotoDetections(BaseModel):
     # Where the wall starts and ends in the photo. None = the photo's edges.
     wall_left_px: float | None = Field(default=None, ge=0)
     wall_right_px: float | None = Field(default=None, gt=0)
+    # Screen 2: the photographed wall's 4 corners (photo.corners) and the photo's height. With them
+    # the real camera is known, so each box is put on the wall it is really on (a photo shows the
+    # side walls too), at its real width.
+    image_height_px: float | None = Field(default=None, gt=0)
+    corners: list[tuple[float, float]] | None = None
 
 
 class MapOpeningsIn(BaseModel):
@@ -157,6 +163,57 @@ def merge_openings(openings: list[Opening]) -> list[Opening]:
 
 # ---------------------------------------------------------------------------
 # Tool
+def box_to_wall_with_camera(d: Detection, photo: PhotoDetections, room: RoomInfo
+                            ) -> tuple[Wall, float, float] | None:
+    """Put a box on the wall it is really on, using the camera found from the wall corners.
+
+    A line from the camera through the box's middle leaves the room through one of the 4 walls:
+    that is the opening's wall (the last wall it crosses, so a phone standing just outside the
+    room, in a doorway, still works). Lines through the box's left and right edges, at the same height, hit that wall
+    at the opening's two ends: offset and width in cm. None if the corners do not give a camera.
+    """
+    import numpy as np
+
+    from backend.tools.render import camera_from_corners
+
+    size = (photo.image_width_px, photo.image_height_px)
+    cam = camera_from_corners(photo.corners, photo.wall, room, size)
+    if cam is None:
+        return None
+    eye = -cam.R.T @ cam.T
+    W, L, H = room.width_cm, room.length_cm, room.height_cm
+    # wall: (axis the wall is fixed on, its value, axis along the wall, wall length)
+    walls = {"north": (1, 0.0, 0, W), "south": (1, L, 0, W), "west": (0, 0.0, 1, L), "east": (0, W, 1, L)}
+
+    def ray(u: float, v: float) -> np.ndarray:
+        return cam.R.T @ np.array([(u - cam.cx) / cam.f, (v - cam.cy) / cam.f, 1.0])
+
+    def hit(direction: np.ndarray, wall: str) -> tuple[float, float] | None:
+        fixed, value, along, length = walls[wall]
+        if abs(direction[fixed]) < 1e-9:
+            return None
+        t = (value - eye[fixed]) / direction[fixed]
+        if t <= 0:
+            return None
+        point = eye + t * direction
+        if not (-WALL_MARGIN_CM <= point[along] <= length + WALL_MARGIN_CM and -WALL_MARGIN_CM <= point[2] <= H + WALL_MARGIN_CM):
+            return None
+        return float(t), float(point[along])
+
+    v_mid = (d.y1 + d.y2) / 2
+    centre = ray((d.x1 + d.x2) / 2, v_mid)
+    hits = [(h[0], w) for w in walls if (h := hit(centre, w)) is not None]
+    if not hits:
+        return None
+    wall = max(hits)[1]
+    ends = [hit(ray(x, v_mid), wall) for x in (d.x1, d.x2)]
+    if any(e is None for e in ends):
+        return None
+    length = walls[wall][3]
+    a, b = sorted(min(max(e[1], 0.0), length) for e in ends)
+    return wall, round(a, 1), round(b - a, 1)
+
+
 # ---------------------------------------------------------------------------
 
 
@@ -173,16 +230,24 @@ def map_openings_to_walls(args: MapOpeningsIn) -> MapOpeningsOut:
     found: list[Opening] = []
     for photo in args.photos:
         wall_len = args.room.wall_length(photo.wall)
+        with_camera = bool(photo.corners and photo.image_height_px)
         for d in photo.detections:
-            span = box_to_wall_span(
-                d.x1, d.x2, photo.wall, wall_len, photo.image_width_px,
-                photo.wall_left_px, photo.wall_right_px,
-            )
-            if span is None or span[1] < MIN_WIDTH_CM:
+            # this uses the real camera when the user tapped the wall corners (screen 2)
+            placed = box_to_wall_with_camera(d, photo, args.room) if with_camera else None
+            if placed is not None:
+                wall, offset, width = placed
+            else:
+                span = box_to_wall_span(
+                    d.x1, d.x2, photo.wall, wall_len, photo.image_width_px,
+                    photo.wall_left_px, photo.wall_right_px,
+                )
+                if span is None:
+                    continue
+                wall, (offset, width) = photo.wall, span
+            if width < MIN_WIDTH_CM:
                 continue
-            offset, width = span
             found.append(Opening(
-                kind=d.kind, wall=photo.wall, offset_cm=offset, width_cm=width,
+                kind=d.kind, wall=wall, offset_cm=offset, width_cm=width,
                 confidence=round(d.confidence, 2), confirmed=False,
             ))
 
@@ -215,5 +280,6 @@ class YoloDetector:
             x1, y1, x2, y2 = (float(v) for v in box.xyxy[0])
             dets.append(Detection(kind=kind, x1=x1, y1=y1, x2=x2, y2=y2,
                                   confidence=float(box.conf)))
-        width = float(result.orig_shape[1])
-        return PhotoDetections(photo_id=photo_id, wall=wall, image_width_px=width, detections=dets)
+        height, width = (float(n) for n in result.orig_shape[:2])
+        return PhotoDetections(photo_id=photo_id, wall=wall, image_width_px=width,
+                               image_height_px=height, detections=dets)
