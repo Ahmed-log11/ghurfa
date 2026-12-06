@@ -253,3 +253,28 @@ def test_confirm_without_a_proposal_is_an_error(client):
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
     r = client.post("/api/rooms/nope/edit", json={"message": "remove the lamp"})
     assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+
+
+def test_products_are_picked_with_shadens_matching(room, monkeypatch):
+    """The pick goes through backend/tools/matching.match (room type, size limits, ranking)."""
+    from backend.tools import edits
+
+    calls = []
+    real = edits.match
+    monkeypatch.setattr(edits, "match", lambda *a, **k: calls.append((a[1], k.get("max_price_sar"))) or real(*a, **k))
+    p = propose_edit(room, "cheaper bed", CATALOG)
+    bed = next(i for i in room.items if i.category == "bed")
+    assert calls and calls[0] == ("bed", bed.price_sar - 0.01)
+    assert p.room is not None  # the cheaper double bed is found and solved
+    new = next(c for c in p.changes if c.op == "swap")
+    assert new.new_product_id == "p_0011"
+
+
+def test_a_cheaper_piece_shares_a_style(room):
+    """Shaden's budget rule: a cheaper swap keeps at least one of the current piece's styles."""
+    bed = next(i for i in room.items if i.category == "bed")
+    tags = next(p["style_tags"] for p in CATALOG if p["product_id"] == bed.product_id)
+    other = [t for t in ("japandi", "scandinavian", "classic_gulf") if t not in tags][0]
+    only_other = [dict(p, style_tags=[other]) if p["product_id"] == "p_0011" else p for p in CATALOG]
+    p = propose_edit(room, "cheaper bed", only_other)
+    assert p.room is None or all(c.new_product_id != "p_0011" for c in p.changes)

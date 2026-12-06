@@ -51,12 +51,12 @@ export type Item = {
 // Placed inside a 420 × 380 cm room.
 export const ITEMS: Item[] = [
   { name: { ar: 'سرير مزدوج', en: 'Double bed' }, size: [160, 200, 95], price: 3450, store: 'IKEA', color: '#B8916A', at: [130, 10] },
-  { name: { ar: 'كومدينة', en: 'Nightstand' }, size: [45, 40, 55], price: 390, store: 'Home Centre', color: '#8C6B4A', at: [80, 10], qty: 2 },
-  { name: { ar: 'دولاب بابين', en: '2-door wardrobe' }, size: [100, 58, 201], price: 2100, store: 'IKEA', color: '#E6DCC4', at: [5, 120], rotated: true },
+  { name: { ar: 'طاولة سرير', en: 'Nightstand' }, size: [45, 40, 55], price: 390, store: 'Home Centre', color: '#8C6B4A', at: [80, 10], qty: 2 },
+  { name: { ar: 'خزانة ملابس ببابين', en: '2-door wardrobe' }, size: [100, 58, 201], price: 2100, store: 'IKEA', color: '#E6DCC4', at: [5, 120], rotated: true },
   { name: { ar: 'مكتب', en: 'Desk' }, size: [120, 60, 75], price: 1250, store: 'Home Centre', color: '#C9A97E', at: [355, 150], rotated: true },
-  { name: { ar: 'كرسي مخمل', en: 'Velvet armchair' }, size: [72, 78, 80], price: 1890, store: 'Abyat', color: '#B8924A', at: [265, 290] },
-  { name: { ar: 'زولية', en: 'Rug' }, size: [160, 230, 1], price: 980, store: 'Abyat', color: '#8F9C6A', at: [130, 140], flat: true },
-  { name: { ar: 'أبجورة طويلة', en: 'Floor lamp' }, size: [30, 30, 160], price: 420, store: 'Home Centre', color: '#3E3226', at: [345, 340] },
+  { name: { ar: 'كرسي مخملي', en: 'Velvet armchair' }, size: [72, 78, 80], price: 1890, store: 'Abyat', color: '#B8924A', at: [265, 290] },
+  { name: { ar: 'سجادة', en: 'Rug' }, size: [160, 230, 1], price: 980, store: 'Abyat', color: '#8F9C6A', at: [130, 140], flat: true },
+  { name: { ar: 'مصباح أرضي', en: 'Floor lamp' }, size: [30, 30, 160], price: 420, store: 'Home Centre', color: '#3E3226', at: [345, 340] },
 ];
 
 /** Second nightstand sits on the other side of the bed. */
@@ -90,7 +90,7 @@ const MOCK_OPENINGS: Opening[] = [
 
 const ROOMS: Record<string, { name: { ar: string; en: string }; type: number; dims: [number, number, number]; reached: number }> = {
   bedroom: { name: { ar: 'غرفة النوم', en: 'Bedroom' }, type: 0, dims: [420, 380, 300], reached: 4 },
-  living: { name: { ar: 'الصالة', en: 'Living room' }, type: 2, dims: [520, 460, 320], reached: 7 },
+  living: { name: { ar: 'غرفة المعيشة', en: 'Living room' }, type: 2, dims: [520, 460, 320], reached: 7 },
   majlis: { name: { ar: 'المجلس', en: 'Majlis' }, type: 1, dims: [600, 450, 320], reached: 7 },
 };
 

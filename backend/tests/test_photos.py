@@ -187,3 +187,30 @@ def test_opening_past_the_wall_end_is_rejected(client):
     body = {"openings": [{"kind": "door", "wall": "east", "offset_cm": 350, "width_cm": 90, "confidence": 1}]}
     r = client.patch(f"/api/rooms/{ROOM_ID}/openings", json=body)
     assert r.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# PATCH /photos/{id}/corners
+# ---------------------------------------------------------------------------
+
+
+def test_corners_are_saved_on_the_photo(client):
+    upload(client, ["north"], fake_detector(conf=0.9))
+    pid = store.get_room(ROOM_ID).photos[-1].id
+    taps = [[220, 140], [760, 150], [770, 600], [215, 510]]
+    r = client.patch(f"/api/rooms/{ROOM_ID}/photos/{pid}/corners", json={"corners": taps})
+    assert r.status_code == 200, r.text
+    assert r.json()["corners"] == taps
+    saved = next(p for p in store.get_room(ROOM_ID).photos if p.id == pid)
+    assert saved.corners == [tuple(c) for c in taps]
+
+
+def test_corners_need_four_points_on_the_photo(client):
+    upload(client, ["north"], fake_detector(conf=0.9))
+    pid = store.get_room(ROOM_ID).photos[-1].id
+    url = f"/api/rooms/{ROOM_ID}/photos/{pid}/corners"
+    assert client.patch(url, json={"corners": [[1, 2], [3, 4]]}).status_code == 422
+    far = [[0, 0], [99999, 0], [99999, 500], [0, 500]]
+    assert client.patch(url, json={"corners": far}).status_code == 422
+    assert client.patch(f"/api/rooms/{ROOM_ID}/photos/ph_999/corners",
+                        json={"corners": [[0, 0], [9, 0], [9, 9], [0, 9]]}).status_code == 422

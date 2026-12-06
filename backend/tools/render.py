@@ -4,7 +4,499 @@ render.py
 Owner: Person 2 (Vision)
 Purpose: Render tools: place products into the user's own photo (masks from layout), fallback render from the 3D scene, render-vs-layout check.
 Reads (Room state): photos, items
-Writes (Room state): renders
+Writes (Room state): renders (through the render node)
 
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
+How it works
+------------
+1. Layout -> photo boxes. Each photo faces one wall (`photo.wall`). A pinhole camera projects
+   every placed item's 3D box into the photo. That box is the item's mask.
+   The camera: if the user tapped the wall's 4 corners on screen 2 (`photo.corners`), it is
+   worked out from them (where the phone stood, where it pointed, its lens), so items land at
+   their real size against the real wall. Without corners it is a guess: middle of the
+   opposite wall, eye height, a typical phone lens.
+2. Guide image. The user's photo with one numbered box per item.
+3. Paste. The real product photos are pasted into their boxes (flat items first, then far
+   to near). This keeps every product exactly as it is in the catalog.
+4. Refine. An image-editing model (Nano Banana 2 on fal.ai) gets the pasted image and the
+   product photos, and only fixes light, shadows, edges and perspective. It is told not to
+   change the furniture. (Asking it to draw the products itself gave look-alikes, not the
+   real products.)
+5. Check. A vision model (Gemini, free tier) compares the render with the guide: is each item
+   there, in its box?
+6. Offline fallback (no FAL_KEY, or the API fails): the pasted image from step 3.
+
+Sizes and positions only come from the Room state (Solver) and the catalog. The models never
+decide where something goes; they only draw it.
 """
+
+from __future__ import annotations
+
+import base64
+import csv
+import io
+import json
+import math
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+from PIL import Image, ImageChops, ImageDraw, ImageFont
+
+from backend.schemas.room import Item, RoomInfo, Wall
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CATALOG_DIR = REPO_ROOT / "data" / "catalog"
+
+CAMERA_HEIGHT_CM = 140      # phone held at chest height
+CAMERA_FOV_DEG = 70         # typical phone main camera, across the long side of the photo
+MIN_DEPTH_CM = 30           # closer than this to the camera: not in the photo
+LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
+CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
+FLAT_CM = 5                 # rugs and prayer mats: drawn first, under everything
+MAX_ITEMS_IN_PROMPT = 10    # image models accept a limited number of reference images
+
+FAL_MODEL = os.environ.get("GHURFA_FAL_MODEL", "fal-ai/nano-banana-2/edit")
+FAL_URL = "https://fal.run/{model}"
+CHECK_MODEL = os.environ.get("GHURFA_CHECK_MODEL", "gemini-3.8-flash")
+GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+
+# One colour per box number in the guide image.
+COLOURS = ["#E24B4A", "#378ADD", "#1D9E75", "#BA7517", "#7F77DD",
+           "#D4537E", "#639922", "#D85A30", "#185FA5", "#5F5E5A"]
+
+
+# ---------------------------------------------------------------------------
+# 1. Layout -> boxes in the photo
+# ---------------------------------------------------------------------------
+
+
+@dataclass
+class ItemBox:
+    """Where one item lands in one photo, in pixels. depth_cm: distance from the camera."""
+
+    index: int            # position in room.items
+    item: Item
+    box: tuple[int, int, int, int]   # x1, y1, x2, y2
+    depth_cm: float
+
+
+# The wall a photo faces, as the camera sees it: its left end on the floor, the direction from
+# left to right, and the direction from the wall into the room (all in room cm, seen from above).
+# Same left/right convention as detection.py: facing north the image left is west, and so on.
+def _wall_frame(wall: Wall, room: RoomInfo) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    W, L = room.width_cm, room.length_cm
+    left, right, inward = {
+        "north": ((0, 0), (1, 0), (0, 1)),
+        "south": ((W, L), (-1, 0), (0, -1)),
+        "east": ((W, 0), (0, 1), (-1, 0)),
+        "west": ((0, L), (0, -1), (1, 0)),
+    }[wall]
+    return (np.array([*left, 0.0]), np.array([*right, 0.0]), np.array([*inward, 0.0]))
+
+
+@dataclass
+class Camera:
+    """A pinhole camera. Room point P (cm) -> camera space R @ P + T (x right, y down, z forward),
+    then pixels: u = cx + f * x / z, v = cy + f * y / z."""
+
+    R: np.ndarray
+    T: np.ndarray
+    f: float
+    cx: float
+    cy: float
+
+    def project(self, P: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Room points (N, 3) -> (u, v, depth). depth = distance in front of the camera, in cm."""
+        X = np.asarray(P, float) @ self.R.T + self.T
+        z = np.maximum(X[:, 2], 1e-6)
+        return self.cx + self.f * X[:, 0] / z, self.cy + self.f * X[:, 1] / z, X[:, 2]
+
+
+def guessed_camera(wall: Wall, room: RoomInfo, size: tuple[int, int]) -> Camera:
+    """No corners: the phone at the middle of the opposite wall, eye height, typical lens, level."""
+    left, right, inward = _wall_frame(wall, room)
+    across = room.wall_length(wall)
+    deep = room.length_cm if wall in ("north", "south") else room.width_cm
+    centre = left + right * across / 2 + inward * deep          # middle of the opposite wall, on the floor
+    down = np.array([0.0, 0.0, -1.0])
+    R = np.stack([right, down, -inward])                          # rows: camera x, y, z in room space
+    T = -R @ (centre + np.array([0.0, 0.0, CAMERA_HEIGHT_CM]))
+    f = (max(size) / 2) / math.tan(math.radians(CAMERA_FOV_DEG) / 2)
+    return Camera(R, T, f, size[0] / 2, size[1] / 2)
+
+
+def _homography(src: np.ndarray, dst: np.ndarray) -> np.ndarray:
+    """3x3 matrix taking the 4 points src (x, y) to dst (u, v)."""
+    rows = []
+    for (x, y), (u, v) in zip(src, dst):
+        rows.append([x, y, 1, 0, 0, 0, -u * x, -u * y, -u])
+        rows.append([0, 0, 0, x, y, 1, -v * x, -v * y, -v])
+    return np.linalg.svd(np.array(rows, float))[2][-1].reshape(3, 3)
+
+
+def _pose(H: np.ndarray, f: float, cx: float, cy: float) -> tuple[np.ndarray, np.ndarray]:
+    """For a lens f: the camera's turn (wall -> camera) and the wall's left-bottom corner in camera space."""
+    M = np.stack([(H[0] - cx * H[2]) / f, (H[1] - cy * H[2]) / f, H[2]])
+    scale = 2 / (np.linalg.norm(M[:, 0]) + np.linalg.norm(M[:, 1]))
+    if M[2, 2] * scale < 0:                                          # the wall must be in front of the camera
+        scale = -scale
+    r1, r2, t = M[:, 0] * scale, M[:, 1] * scale, M[:, 2] * scale
+    U, _, Vt = np.linalg.svd(np.stack([r1, r2, np.cross(r1, r2)], axis=1))
+    return U @ Vt, t                                                 # nearest true rotation
+
+
+def _refine(cam: Camera, P: np.ndarray, taps: np.ndarray, f_guess: float) -> Camera:
+    """Nudge the camera (turn, position, lens) until the corners land as close to the taps as possible."""
+    from scipy.optimize import least_squares
+    from scipy.spatial.transform import Rotation
+
+    eye0 = -cam.R.T @ cam.T
+
+    def build(x: np.ndarray) -> Camera:
+        R = Rotation.from_rotvec(x[:3]).as_matrix() @ cam.R
+        return Camera(R, -R @ x[3:6], float(f_guess * np.exp(x[6])), cam.cx, cam.cy)
+
+    def residuals(x: np.ndarray) -> np.ndarray:
+        u, v, _ = build(x).project(P)
+        lens = LENS_TIE_PX * x[6]                                   # small pull towards a typical lens
+        return np.concatenate([u - taps[:, 0], v - taps[:, 1], [lens]])
+
+    x0 = np.concatenate([np.zeros(3), eye0, [math.log(cam.f / f_guess)]])
+    fit = least_squares(residuals, x0, bounds=([-np.inf] * 6 + [math.log(0.5)], [np.inf] * 6 + [math.log(2)]))
+    return build(fit.x)
+
+
+def camera_from_corners(corners: list[tuple[float, float]], wall: Wall, room: RoomInfo,
+                        size: tuple[int, int]) -> Camera | None:
+    """The real camera, from the wall's 4 corners in the photo. None if they do not make sense.
+
+    corners: top-left, top-right, bottom-right, bottom-left of the wall, in pixels.
+    The wall is a rectangle of known size (wall length x room height), so its 4 corners fix
+    where the phone stood and where it pointed. For the lens, many lens sizes are tried and the
+    one that puts the wall's corners back exactly where they were tapped wins (a typical phone
+    lens wins a tie, e.g. when the photo looks straight at the wall).
+    """
+    across, high = room.wall_length(wall), room.height_cm
+    wall_pts = np.array([(0, high), (across, high), (across, 0), (0, 0)], float)   # (along, up) in cm
+    img_pts = np.array(corners, float)
+    if img_pts.shape != (4, 2) or not np.isfinite(img_pts).all():
+        return None
+    cx, cy = size[0] / 2, size[1] / 2
+    H = _homography(wall_pts, img_pts)
+    if abs(H[2, 2]) < 1e-12:
+        return None
+    H = H / H[2, 2]
+
+    left, right, inward = _wall_frame(wall, room)
+    up = np.array([0.0, 0.0, 1.0])
+    to_room = np.stack([right, up, inward])                          # wall axes -> room axes
+    corners3d = left + np.outer(wall_pts[:, 0], right) + np.outer(wall_pts[:, 1], up)
+    f_guess = (max(size) / 2) / math.tan(math.radians(CAMERA_FOV_DEG) / 2)
+
+    # this tries lenses from twice as wide to twice as narrow as a typical phone
+    best = None
+    for f in f_guess * np.exp(np.linspace(math.log(0.5), math.log(2), 61)):
+        Rc, t = _pose(H, f, cx, cy)
+        R = Rc @ to_room
+        cam = Camera(R, t - R @ left, float(f), cx, cy)
+        u, v, depth = cam.project(corners3d)
+        if (depth <= 0).any():
+            continue
+        error = np.hypot(u - img_pts[:, 0], v - img_pts[:, 1]).max()
+        score = error + LENS_TIE_PX * abs(math.log(f / f_guess))
+        if best is None or score < best[0]:
+            best = (score, error, cam)
+    if best is None:
+        return None
+    cam = _refine(best[2], corners3d, img_pts, f_guess)
+
+    # this checks the answer: the corners come back where they were tapped, and the phone
+    # stands inside the room, in front of the wall
+    u, v, depth = cam.project(corners3d)
+    error = np.hypot(u - img_pts[:, 0], v - img_pts[:, 1]).max()
+    best = (0.0, error, cam)
+    _, error, cam = best
+    eye = -cam.R.T @ cam.T
+    inside = (-CAMERA_MARGIN_CM <= eye[0] <= room.width_cm + CAMERA_MARGIN_CM
+              and -CAMERA_MARGIN_CM <= eye[1] <= room.length_cm + CAMERA_MARGIN_CM and 0 < eye[2] < room.height_cm)
+    if (depth <= 0).any() or error > 0.03 * max(size) or (eye - left) @ inward <= 0 or not inside:
+        return None
+    return cam
+
+
+def camera(wall: Wall, room: RoomInfo, size: tuple[int, int],
+           corners: list[tuple[float, float]] | None = None) -> Camera:
+    """The photo's camera: from the tapped corners when they make sense, else the guess."""
+    found = camera_from_corners(corners, wall, room, size) if corners else None
+    return found or guessed_camera(wall, room, size)
+
+
+def _corners(item: Item) -> list[tuple[float, float]]:
+    """The item's footprint corners in room cm, after rotation."""
+    hw, hd = item.w_cm / 2, item.d_cm / 2
+    rad = math.radians(item.rotation_deg or 0)
+    c, s = math.cos(rad), math.sin(rad)
+    return [(item.x_cm + dx * c - dy * s, item.y_cm + dx * s + dy * c)
+            for dx, dy in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))]
+
+
+def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],
+                  corners: list[tuple[float, float]] | None = None) -> list[ItemBox]:
+    """Boxes of all placed items that show up in a photo of `wall`.
+
+    corners: the wall's 4 corners in the photo (photo.corners), or None to guess the camera.
+    Order = drawing order: flat items (rugs, prayer mats) first, then far to near.
+    """
+    w_px, h_px = image_size
+    cam = camera(wall, room, image_size, corners)
+    out: list[ItemBox] = []
+    for i, item in enumerate(items):
+        if not item.is_placed:
+            continue
+        P = np.array([(x, y, z) for x, y in _corners(item) for z in (0.0, item.h_cm)])
+        u, v, depth = cam.project(P)
+        seen = depth >= MIN_DEPTH_CM
+        if not seen.any():
+            continue
+        x1 = max(0, int(u[seen].min()))
+        x2 = min(w_px, int(u[seen].max()))
+        y1 = max(0, int(v[seen].min()))
+        y2 = min(h_px, int(v[seen].max()))
+        if x2 - x1 < 4 or y2 - y1 < 4:      # outside the photo or too small to draw
+            continue
+        _, _, centre = cam.project(np.array([[item.x_cm, item.y_cm, 0.0]]))
+        out.append(ItemBox(i, item, (x1, y1, x2, y2), float(centre[0])))
+    return sorted(out, key=lambda b: (b.item.h_cm > FLAT_CM, -b.depth_cm))
+
+
+# ---------------------------------------------------------------------------
+# 2. Catalog lookups (names and product photos)
+# ---------------------------------------------------------------------------
+
+
+def product_names() -> dict[str, str]:
+    """product_id -> name, from the real catalog and the mock one."""
+    names: dict[str, str] = {}
+    for f in ("mock_products.csv", "products.csv"):
+        p = CATALOG_DIR / f
+        if p.exists():
+            with open(p, encoding="utf-8") as fh:
+                for row in csv.DictReader(fh):
+                    if row.get("product_id"):
+                        names[row["product_id"]] = row.get("name") or row["product_id"]
+    return names
+
+
+def product_image(product_id: str) -> Image.Image | None:
+    p = CATALOG_DIR / "images" / f"{product_id}.jpg"
+    return Image.open(p).convert("RGB") if p.exists() else None
+
+
+def front_image(product_id: str) -> Image.Image | None:
+    """The straight front photo of a product, for pasting. The camera sees furniture from the front,
+    so an angled photo would paste too wide and hide what stands next to it.
+    Uses the "box" photo picked in ml/vision/product_to_3d.py; else the main photo."""
+    from ml.vision.product_to_3d import chosen_photos   # here, not at the top: keeps the two modules apart
+
+    try:
+        photos = chosen_photos(product_id)
+        if photos and photos["box"].exists():
+            return Image.open(photos["box"]).convert("RGB")
+    except Exception:          # Gemini down, odd file...: the main photo is still fine
+        pass
+    return product_image(product_id)
+
+
+# ---------------------------------------------------------------------------
+# 3. Guide image and prompt
+# ---------------------------------------------------------------------------
+
+
+def guide_image(photo: Image.Image, boxes: list[ItemBox]) -> Image.Image:
+    """The photo with one numbered, coloured box per item."""
+    img = photo.convert("RGB").copy()
+    draw = ImageDraw.Draw(img)
+    font = ImageFont.load_default()
+    for n, b in enumerate(boxes, start=1):
+        colour = COLOURS[(n - 1) % len(COLOURS)]
+        draw.rectangle(b.box, outline=colour, width=max(3, img.width // 200))
+        draw.rectangle((b.box[0], b.box[1], b.box[0] + 28, b.box[1] + 20), fill=colour)
+        draw.text((b.box[0] + 8, b.box[1] + 4), str(n), fill="white", font=font)
+    return img
+
+
+def render_prompt(boxes: list[ItemBox], names: dict[str, str]) -> str:
+    """Prompt for the refine step: image 1 = pasted room, images 2+ = product photos, same order."""
+    lines = [
+        "Image 1 is a photo of a real room where furniture was put in (pasted product photos or rough "
+        "renders of 3D models). Images 2 onward are the original product photos, in the order listed below.",
+        "Make image 1 look like a real photograph: fix the lighting, add natural contact shadows on "
+        "the floor, clean the edges and remove any speckles so each piece sits naturally in the room. "
+        "Make each product's colour, fabric and material match its product photo exactly.",
+        "Light the furniture with the room's own light: same brightness, colour temperature and soft "
+        "shadows as the walls and floor around it. It must not look brighter or cleaner than the room, "
+        "like a studio photo pasted in.",
+        "Furniture that touches the back wall must stay touching it, with a soft shadow where it meets the wall.",
+        "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece "
+        "is and how it is turned. Do not move, resize, replace or remove any piece.",
+        "Do not change the walls, doors, windows, curtains, floor, ceiling or camera angle. Do not add anything.",
+        "",
+    ]
+    for n, b in enumerate(boxes, start=1):
+        name = names.get(b.item.product_id, b.item.category)
+        lines.append(f"{n}. {b.item.category}: {name} "
+                     f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm)")
+    return "\n".join(lines)
+
+
+CHECK_PROMPT = (
+    "Image 1 is a guide: a room photo with numbered boxes. Image 2 is a render that should show "
+    "furniture inside those boxes. The list says what each box should hold.\n{listing}\n"
+    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true}}, ...]}}'
+)
+
+
+# ---------------------------------------------------------------------------
+# 4. Model calls (REST with httpx, no extra package)
+# ---------------------------------------------------------------------------
+
+
+def _part(img: Image.Image) -> dict:
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=90)
+    return {"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}}
+
+
+def _gemini(model: str, parts: list[dict], api_key: str, want_image: bool) -> dict:
+    import httpx
+
+    body: dict = {"contents": [{"role": "user", "parts": parts}]}
+    if want_image:
+        body["generationConfig"] = {"responseModalities": ["TEXT", "IMAGE"]}
+    r = httpx.post(GEMINI_URL.format(model=model), json=body, timeout=180,
+                   headers={"x-goog-api-key": api_key})
+    r.raise_for_status()
+    return r.json()
+
+
+def _data_uri(img: Image.Image) -> str:
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=90)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+def fal_render(pasted: Image.Image, refs: list[Image.Image | None], prompt: str, api_key: str) -> Image.Image:
+    """Refine the pasted room with Nano Banana 2 on fal.ai. Raises if no image comes back."""
+    import httpx
+
+    images = [pasted] + [r for r in refs if r is not None]
+    body = {"prompt": prompt, "image_urls": [_data_uri(i) for i in images[:14]],
+            "num_images": 1, "output_format": "png", "resolution": "1K"}
+    r = httpx.post(FAL_URL.format(model=FAL_MODEL), json=body, timeout=300,
+                   headers={"Authorization": f"Key {api_key}"})
+    r.raise_for_status()
+    out = r.json().get("images") or []
+    if not out:
+        raise RuntimeError("image model returned no image")
+    url = out[0]["url"]
+    if url.startswith("data:"):
+        data = base64.b64decode(url.split(",", 1)[1])
+    else:
+        data = httpx.get(url, timeout=120).content
+    return Image.open(io.BytesIO(data)).convert("RGB")
+
+
+def gemini_check(guide: Image.Image, render: Image.Image, boxes: list[ItemBox],
+                 names: dict[str, str], api_key: str) -> tuple[bool, list[int]]:
+    """(passed, missing box numbers). Passes when every item is present and in its box."""
+    listing = "\n".join(f"{n}. {b.item.category}: {names.get(b.item.product_id, b.item.category)}"
+                        for n, b in enumerate(boxes, start=1))
+    data = _gemini(CHECK_MODEL, [{"text": CHECK_PROMPT.format(listing=listing)}, _part(guide), _part(render)],
+                   api_key, want_image=False)
+    text = "".join(p.get("text", "") for c in data.get("candidates", [])
+                   for p in c.get("content", {}).get("parts", []))
+    return parse_check(text, len(boxes))
+
+
+def parse_check(text: str, n_items: int) -> tuple[bool, list[int]]:
+    """Read the checker's JSON. Anything unreadable counts as a failed check."""
+    try:
+        start, end = text.index("{"), text.rindex("}") + 1
+        found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box"))
+                 for i in json.loads(text[start:end]).get("items", [])}
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False, list(range(1, n_items + 1))
+    missing = [n for n in range(1, n_items + 1) if not found.get(n, False)]
+    return not missing, missing
+
+
+# ---------------------------------------------------------------------------
+# 5. Paste product photos into their boxes (step 3, and the offline fallback)
+# ---------------------------------------------------------------------------
+
+
+def _cutout(img: Image.Image, white: int = 235) -> Image.Image:
+    """Product photo on white -> RGBA with the white background made transparent."""
+    r, g, b = img.convert("RGB").split()
+    is_white = [band.point(lambda v: 255 if v > white else 0) for band in (r, g, b)]
+    all_white = ImageChops.darker(ImageChops.darker(is_white[0], is_white[1]), is_white[2])
+    rgba = img.convert("RGBA")
+    rgba.putalpha(ImageChops.invert(all_white))
+    bbox = rgba.getbbox()
+    return rgba.crop(bbox) if bbox else rgba
+
+
+def model_file(product_id: str) -> Path | None:
+    """The product's real 3D model (.glb from TRELLIS), or None if it only has a box or nothing."""
+    from ml.vision import product_to_3d as p3d          # here, not at the top: keeps the two modules apart
+
+    if p3d.model_kind(product_id) == "trellis":
+        return p3d.MODELS_DIR / f"{product_id}.glb"
+    return None
+
+
+def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | None = None,
+                     wall: Wall | None = None, corners: list[tuple[float, float]] | None = None) -> Image.Image:
+    """Put every product into the photo in its right place, before the image model.
+
+    With room and wall: soft floor shadows first, then products that have a real 3D model are
+    drawn from the camera's angle (backend/tools/render3d.py). Products without one, or when no
+    room is given, are pasted from their front photo (or a labelled block if there is no photo).
+    corners: the wall's 4 corners in the photo, so the 3D models use the real camera.
+    """
+    out = photo.convert("RGB")
+    three_d: list[ItemBox] = []
+    if room is not None and wall is not None:
+        from backend.tools import render3d
+
+        cam = camera(wall, room, out.size, corners)
+        out = render3d.floor_shadows(out, [b.item for b in boxes], cam)
+        out = render3d.wall_shadows(out, [b.item for b in boxes], cam, room, wall)
+        three_d = [b for b in boxes if model_file(b.item.product_id)]
+    out = out.convert("RGBA")
+
+    for n, b in enumerate(boxes, start=1):
+        if b in three_d:
+            continue
+        x1, y1, x2, y2 = b.box
+        bw, bh = x2 - x1, y2 - y1
+        src = front_image(b.item.product_id)
+        if src is None:   # no product photo yet: a see-through labelled block
+            layer = Image.new("RGBA", out.size, (0, 0, 0, 0))
+            d = ImageDraw.Draw(layer)
+            colour = COLOURS[(n - 1) % len(COLOURS)]
+            d.rectangle(b.box, fill=colour + "66", outline=colour, width=3)
+            d.text((x1 + 6, y1 + 6), b.item.category, fill="white", font=ImageFont.load_default())
+            out = Image.alpha_composite(out, layer)
+            continue
+        cut = _cutout(src)
+        scale = min(bw / cut.width, bh / cut.height)
+        cut = cut.resize((max(1, int(cut.width * scale)), max(1, int(cut.height * scale))))
+        out.paste(cut, (x1 + (bw - cut.width) // 2, y2 - cut.height), cut)   # bottom-aligned
+
+    if three_d:
+        meshes = [render3d.match_colours(render3d.place(b.item, model_file(b.item.product_id)),
+                                         front_image(b.item.product_id), photo) for b in three_d]
+        out = Image.alpha_composite(out, render3d.rasterize(meshes, cam, out.size))
+    return out.convert("RGB")

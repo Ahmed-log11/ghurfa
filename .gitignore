@@ -6,3 +6,7 @@ node_modules/
 data/catalog/models/*.glb
 .venv/
 .snap_tmp*
+
+# Catalog product images (from the team Drive / store URLs): large, not committed
+data/catalog/images/*
+!data/catalog/images/.gitkeep

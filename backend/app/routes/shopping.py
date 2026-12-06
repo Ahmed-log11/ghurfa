@@ -152,7 +152,7 @@ def _missing_products(room: Room) -> None:
                409: {"model": ErrorResponse}},
 )
 def get_shopping(room_id: str, user: User = Depends(current_user)) -> ShoppingList:
-    room = store.get_room_for_user(room_id, user.id)  # 404 unless it is this user's room
+    room = store.get_room_for_user(room_id, user.id)
     _missing_products(room)
     return shopping_list(room)
 
@@ -164,7 +164,8 @@ def get_shopping(room_id: str, user: User = Depends(current_user)) -> ShoppingLi
                409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
 )
 def swap(room_id: str, body: SwapRequest, user: User = Depends(current_user)) -> SwapResponse:
-    """The user's click on a suggestion is the confirmation: the swap is saved right away."""
+    """The user's click on a suggestion is the confirmation: the swap is saved right away.
+    Only the room's owner can see or change it (someone else's room is a 404)."""
     room = store.get_room_for_user(room_id, user.id)
     _missing_products(room)
     before = shopping_list(room).total_sar

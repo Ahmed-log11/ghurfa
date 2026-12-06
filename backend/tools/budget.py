@@ -38,6 +38,7 @@ from backend.tools.registry import tool
 from backend.tools.solver.stylist_api import try_product
 
 MAX_SOLVER_CHECKS = 3  # try_product re-solves the whole room (seconds each): keep it rare
+NEAR_BUDGET = 0.9      # cheaper swaps are only suggested from this share of the budget up
 
 
 class PriceMismatchError(ValueError):
@@ -207,13 +208,21 @@ def budget_report(
     *,
     max_suggestions: int = 3,
     check_fit: bool = True,
+    only_near_budget: bool = True,
     catalog: Catalog | None = None,
 ) -> BudgetReport:
+    """Total vs budget. Cheaper swaps are suggested only when the room is over the budget or
+    close to it (NEAR_BUDGET); with plenty left, or no budget, there is nothing to save for.
+    only_near_budget=False always looks for swaps (tests, tools that ask for them)."""
     catalog = catalog or get_catalog()
     total = room_total(room, catalog)
     limit = room.intake.budget_sar if room.intake else None
-    suggestions, notes = cheaper_alternatives(
-        room, max_suggestions=max_suggestions, check_fit=check_fit, catalog=catalog)
+    near = limit is not None and total >= NEAR_BUDGET * limit
+    if near or not only_near_budget:
+        suggestions, notes = cheaper_alternatives(
+            room, max_suggestions=max_suggestions, check_fit=check_fit, catalog=catalog)
+    else:
+        suggestions, notes = [], ["well within budget: no cheaper swaps suggested"]
     if limit is None:
         notes.append("no budget given yet")
     after = round(total - sum(s.saving_sar for s in suggestions), 2)

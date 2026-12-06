@@ -3,6 +3,325 @@ product_to_3d.py
 
 Owner: Person 2 (Vision)
 Purpose: Product photos -> background removal -> TRELLIS.2 -> GLB scaled to catalog W x D x H -> CLIP quality score.
-
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
 """
+
+import base64
+import csv
+import io
+import os
+import re
+import sys
+from pathlib import Path
+
+import httpx
+import numpy as np
+import trimesh
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+CATALOG_DIR = REPO_ROOT / "data" / "catalog"
+MODELS_DIR = CATALOG_DIR / "models"      # .glb files go here
+
+TRELLIS_URL = "https://fal.run/fal-ai/trellis-2"
+MAX_STRETCH = 0.15     # more than 15% difference between axes = the 3D shape is off
+
+
+# --- Part 2: photo -> 3D model with TRELLIS.2 on fal.ai ---
+
+def generate_glb(image_url: str, out_path: Path, resolution: int = 512) -> Path:
+    """Send one product photo to TRELLIS.2 and save the 3D model it returns."""
+    key = os.environ.get("FAL_KEY")
+    if not key:
+        raise RuntimeError("Set FAL_KEY first:  $env:FAL_KEY=\"...\"")
+
+    # this sends the request and waits for the 3D model (about 30-60 seconds)
+    body = {
+        "image_url": image_url,
+        "resolution": resolution,
+        "decimation_target": 50000,   # fewer triangles: small file that loads fast in the browser
+        "texture_size": 1024,
+    }
+    r = httpx.post(TRELLIS_URL, json=body, headers={"Authorization": f"Key {key}"}, timeout=300)
+    r.raise_for_status()
+    glb_url = r.json()["model_glb"]["url"]
+
+    # this downloads the .glb file and saves it
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_bytes(httpx.get(glb_url, timeout=120).content)
+    return out_path
+
+
+# --- Part 3: resize the model to the real catalog size ---
+
+def scale_to_catalog(raw_path: Path, out_path: Path, w_cm: float, d_cm: float, h_cm: float) -> float:
+    """Resize the model to the catalog size (glTF uses metres, y is up) and stand it on the floor.
+
+    Returns the stretch: 0 = resized the same in every direction (the shape was right).
+    """
+    scene = trimesh.load(raw_path, force="scene")
+    ex, ey, ez = scene.extents                       # model size now: x = width, y = height, z = depth
+
+    # this stretches each axis to the real size in metres
+    sx, sy, sz = w_cm / 100 / ex, h_cm / 100 / ey, d_cm / 100 / ez
+    scene.apply_transform(np.diag([sx, sy, sz, 1.0]))
+
+    # this moves it so it is centred and its bottom is on the floor (y = 0)
+    (x0, y0, z0), (x1, _, z1) = scene.bounds
+    scene.apply_translation([-(x0 + x1) / 2, -y0, -(z0 + z1) / 2])
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    scene.export(out_path)
+
+    # this measures how unevenly we had to stretch it
+    return round(max(sx, sy, sz) / min(sx, sy, sz) - 1, 3)
+
+# --- Part 4: fallback, a box at the real size with the product photo on the front ---
+
+def fallback_box(image_path: Path, out_path: Path, w_cm: float, d_cm: float, h_cm: float) -> Path:
+    """A simple stand-in: right size, photo on the front, the photo's average colour on the other sides."""
+    w, d, h = w_cm / 100, d_cm / 100, h_cm / 100            # metres
+
+    #this builds one texture: the product photo on the left, a strip of its average colour on the right
+    photo = Image.open(image_path).convert("RGB")
+    # this crops away the white background around the product, so the product fills the front
+    not_white = Image.eval(photo.convert("L"), lambda v: 255 if v < 235 else 0)
+    box = not_white.getbbox()
+    if box:
+        photo = photo.crop(box)
+    # this paints any white left in the corners with the product's average colour
+    avg_bg = Image.new("RGB", photo.size, tuple(int(c) for c in np.asarray(photo).reshape(-1, 3).mean(axis=0)))
+    product_mask = Image.eval(photo.convert("L"), lambda v: 255 if v < 235 else 0)
+    photo = Image.composite(photo, avg_bg, product_mask)
+    photo = photo.resize((512, 512))
+    avg = tuple(int(c) for c in np.asarray(photo).reshape(-1, 3).mean(axis=0))
+    texture = Image.new("RGB", (576, 512), avg)
+    texture.paste(photo, (0, 0))
+    photo_u, strip_u = 512 / 576, (512 + 32) / 576           # where the photo ends, middle of the strip
+
+    # this builds the 6 sides; each side has its own 4 corners so it can have its own texture part
+    x, z = w / 2, d / 2
+    sides = [
+        [(-x, 0, z), (x, 0, z), (x, h, z), (-x, h, z)],        # front (+z): the photo
+        [(x, 0, -z), (-x, 0, -z), (-x, h, -z), (x, h, -z)],    # back
+        [(x, 0, z), (x, 0, -z), (x, h, -z), (x, h, z)],        # right
+        [(-x, 0, -z), (-x, 0, z), (-x, h, z), (-x, h, -z)],    # left
+        [(-x, h, z), (x, h, z), (x, h, -z), (-x, h, -z)],      # top
+        [(-x, 0, -z), (x, 0, -z), (x, 0, z), (-x, 0, z)],      # bottom
+    ]
+    vertices, faces, uv = [], [], []
+    for i, corners in enumerate(sides):
+        start = len(vertices)
+        vertices += corners
+        faces += [[start, start + 1, start + 2], [start, start + 2, start + 3]]
+        if i == 0:
+            uv += [(0, 0), (photo_u, 0), (photo_u, 1), (0, 1)]
+        else:
+            uv += [(strip_u, 0.5)] * 4
+
+    mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv, image=texture)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    mesh.export(out_path)
+    return out_path
+
+
+# --- Part 5: Gemini picks the best photos (free tier): one for TRELLIS, one for the box ---
+
+GEMINI_MODEL = os.environ.get("GHURFA_PICK_MODEL", "gemini-3.1-flash-lite")   # fast, free tier; picking a photo is an easy task
+GEMINI_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{GEMINI_MODEL}:generateContent"
+PICK_PROMPT = (
+    "These are {n} photos of the same furniture product, numbered 1 to {n} in order. Pick two of them:\n"
+    "A) the best input for turning one photo into a 3D model: the whole product, all doors and drawers "
+    "closed, seen from a three-quarter angle (front and one side visible), plain white background.\n"
+    "B) the best straight front view: the whole product seen from directly in front, doors and drawers closed.\n"
+    "Answer only the two numbers as A,B, for example 3,2"
+)
+
+
+def candidate_photos(pid: str) -> list[Path]:
+    """All photos we have of a product: p_2008.jpg, p_2008_b.jpg, _c, _d."""
+    folder = CATALOG_DIR / "images"
+    return [p for p in [folder / f"{pid}.jpg"] + [folder / f"{pid}_{c}.jpg" for c in "bcd"] if p.exists()]
+
+
+def ask_gemini(photos: list[Path]) -> tuple[int, int] | None:
+    """(index for 3D, index for the box), 0-based. None if Gemini could not answer."""
+    key = os.environ.get("GEMINI_API_KEY")
+    if len(photos) < 2:
+        return 0, 0                      # only one photo: nothing to choose
+    if not key:
+        return None
+    parts = [{"text": PICK_PROMPT.format(n=len(photos))}]
+    for p in photos:
+        img = Image.open(p).convert("RGB")
+        img.thumbnail((512, 512))                       # small is enough to judge, and cheaper
+        buf = io.BytesIO()
+        img.save(buf, format="JPEG", quality=85)
+        parts.append({"inline_data": {"mime_type": "image/jpeg", "data": base64.b64encode(buf.getvalue()).decode()}})
+    try:
+        r = httpx.post(GEMINI_URL, json={"contents": [{"parts": parts}]},
+                       headers={"x-goog-api-key": key}, timeout=180)
+        r.raise_for_status()
+        text = r.json()["candidates"][0]["content"]["parts"][0]["text"]
+        a, b = (int(n) for n in re.findall(r"\d+", text)[:2])
+        if 1 <= a <= len(photos) and 1 <= b <= len(photos):
+            return a - 1, b - 1
+        raise ValueError(f"numbers out of range: {text!r}")
+    except Exception as exc:
+        print(f"Gemini could not pick ({exc}), using the main photo")
+        return None
+
+
+def chosen_photos(pid: str) -> dict[str, Path] | None:
+    """{"3d": photo for TRELLIS, "box": photo for the box}. Saved in 3d_inputs.csv: we ask Gemini
+    once per product, and you can fix any choice by hand in that file."""
+    choices_file = CATALOG_DIR / "3d_inputs.csv"
+    folder = CATALOG_DIR / "images"
+    if choices_file.exists():
+        with open(choices_file, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row["product_id"] == pid:
+                    return {"3d": folder / row["image_3d"], "box": folder / row["image_box"]}
+
+    photos = candidate_photos(pid)
+    if not photos:
+        return None
+    picked = ask_gemini(photos)
+    if picked is None:                   # not saved, so we ask again next time
+        return {"3d": photos[0], "box": photos[0]}
+    i3d, ibox = picked
+
+    # this saves the choice so we never ask again for this product
+    new_file = not choices_file.exists()
+    with open(choices_file, "a", encoding="utf-8", newline="") as f:
+        writer = csv.writer(f)
+        if new_file:
+            writer.writerow(["product_id", "image_3d", "image_box"])
+        writer.writerow([pid, photos[i3d].name, photos[ibox].name])
+    return {"3d": photos[i3d], "box": photos[ibox]}
+
+
+def as_data_uri(path: Path) -> str:
+    """A local photo as a data URI, so TRELLIS can read it without a public link."""
+    img = Image.open(path).convert("RGB")
+    img.thumbnail((1024, 1024))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=92)
+    return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
+
+# --- Part 6: one function that always gives a 3D file for a product ---
+
+def product_photo(row: dict) -> Path:
+    """The product's main photo on disk; downloaded from the store if we don't have it yet."""
+    local = CATALOG_DIR / "images" / row["image_file"]
+    if not local.exists():
+        local.parent.mkdir(parents=True, exist_ok=True)
+        local.write_bytes(httpx.get(row["image_url"], timeout=60).content)
+    return local
+
+
+def make_trellis(row: dict) -> bool:
+    """Try a real 3D model with TRELLIS.2 (about $0.25). True if <pid>.glb is now a real model.
+
+    The new model is written next to the old file first, so a failed try never breaks a box we already have.
+    """
+    pid = row["product_id"]
+    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
+    final, trial = MODELS_DIR / f"{pid}.glb", MODELS_DIR / f"{pid}_trial.glb"
+    try:
+        photos = chosen_photos(pid)              # best photos, picked by Gemini (or by you)
+        raw_path = MODELS_DIR / f"{pid}_raw.glb"
+        try:
+            raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
+        except httpx.HTTPStatusError:           # fal refused the local photo: use the store's link
+            raw = generate_glb(row["image_url"], raw_path)
+        stretch = scale_to_catalog(raw, trial, w, d, h)
+        if stretch > MAX_STRETCH:
+            print(f"{pid}: stretch {stretch:.0%}, keeping the box")
+            return False
+        trial.replace(final)
+        (MODELS_DIR / f"{pid}.box").unlink(missing_ok=True)
+        return True
+    except Exception as exc:                  # no key, no credit, fal down, bad image...
+        print(f"{pid}: TRELLIS failed ({exc}), keeping the box")
+        return False
+    finally:
+        trial.unlink(missing_ok=True)
+
+
+def make_box(row: dict, trellis_tried: bool = False) -> Path:
+    """The free stand-in box, from the straight front photo. The .box marker says "this is only a box";
+    it says "tried" when TRELLIS already failed for this product, so we never pay for it again."""
+    pid = row["product_id"]
+    w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
+    final = MODELS_DIR / f"{pid}.glb"
+    photos = chosen_photos(pid)
+    fallback_box(photos["box"] if photos else product_photo(row), final, w, d, h)
+    (MODELS_DIR / f"{pid}.box").write_text("tried" if trellis_tried else "")
+    return final
+
+
+def model_kind(pid: str) -> str | None:
+    """"trellis", "box", or None if there is no 3D file yet."""
+    if not (MODELS_DIR / f"{pid}.glb").exists():
+        return None
+    return "box" if (MODELS_DIR / f"{pid}.box").exists() else "trellis"
+
+
+def worth_trying_trellis(pid: str) -> bool:
+    """True if a real model could still be made: no file yet, or a box for which TRELLIS was never tried."""
+    marker = MODELS_DIR / f"{pid}.box"
+    return model_kind(pid) is None or (marker.exists() and marker.read_text() != "tried")
+
+
+def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
+    """3D file for one catalog row -> (path, kind). kind is "trellis" (real 3D model) or "box" (stand-in).
+
+    1. Already made before -> reuse it, free. (Delete the .glb to make it again.)
+    2. Else TRELLIS.2 (about $0.25) -> scale to the catalog size.
+    3. TRELLIS failed, or the shape came out wrong (stretch > 15%) -> fallback box.
+    """
+    pid = row["product_id"]
+    final = MODELS_DIR / f"{pid}.glb"
+
+    # 1. this reuses a model made before, so we never pay twice for the same product
+    kind = model_kind(pid)
+    if kind:
+        return final, kind
+
+    # 2. this asks TRELLIS for a real model
+    if use_trellis and make_trellis(row):
+        return final, "trellis"
+
+    # 3. this makes the fallback box
+    return make_box(row, trellis_tried=use_trellis), "box"
+
+
+def upgrade_to_trellis(row: dict) -> str:
+    """Turn a box (or nothing) into a real model if we never tried before. Returns the kind afterwards."""
+    pid = row["product_id"]
+    if worth_trying_trellis(pid) and not make_trellis(row):
+        make_box(row, trellis_tried=True)
+    return model_kind(pid) or "box"
+
+
+def load_catalog() -> dict[str, dict]:
+    """product_id -> catalog row, from every product CSV in data/catalog (products.csv, mock, ...)."""
+    rows = {}
+    for path in CATALOG_DIR.glob("*.csv"):
+        with open(path, encoding="utf-8") as f:
+            for row in csv.DictReader(f):
+                if row.get("product_id") and row.get("width_cm"):
+                    rows[row["product_id"]] = row
+    return rows
+
+
+if __name__ == "__main__":
+    # one product:      python ml\vision\product_to_3d.py p_2006
+    # box only (free):  python ml\vision\product_to_3d.py p_2008 --box
+    catalog = load_catalog()
+    pid = sys.argv[1]
+    path, kind = model_for(catalog[pid], use_trellis="--box" not in sys.argv)
+    size = trimesh.load(path, force="scene").extents * 100
+    print(f"{pid}: {kind}, {size[0]:.0f} x {size[2]:.0f} x {size[1]:.0f} cm (W x D x H) -> {path.name}")

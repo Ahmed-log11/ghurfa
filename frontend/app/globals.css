@@ -12,6 +12,8 @@
   --font-display: 'Instrument Serif', Georgia, serif;
   --font-body: 'Inter', system-ui, sans-serif;
   --font-ar: 'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif;
+  /* Arabic headings: a Naskh with contrast, to sit next to Instrument Serif */
+  --font-ar-display: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
 }
 
 /* Accent "twist": gold by default (see components/landing/twist.ts) */
