@@ -8,6 +8,8 @@ data/catalog/models/*.glb
 .snap_tmp*
 
 data/models/*.pt
+# ...except the fine-tuned YOLO (5.5 MB): the deploy needs it
+!data/models/best.pt
 
 
 # Catalog product images (from the team Drive / store URLs): large, not committed
