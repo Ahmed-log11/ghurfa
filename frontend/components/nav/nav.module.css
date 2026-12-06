@@ -112,7 +112,7 @@
 }
 .sheetLinks { display: flex; flex-direction: column; gap: 18px; }
 .sheetLinks a { color: var(--text); text-decoration: none; font-size: 30px; font-family: var(--font-display); }
-:global([lang='ar']) .sheetLinks a { font-family: var(--font-ar); font-size: 26px; }
+:global([lang='ar']) .sheetLinks a { font-family: var(--font-ar-display); font-size: 32px; }
 .sheetActions { display: flex; gap: 20px; align-items: center; margin-top: auto; }
 
 @media (max-width: 900px) {

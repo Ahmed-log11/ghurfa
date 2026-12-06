@@ -141,3 +141,21 @@ def test_route_needs_sign_in():
 
     r = TestClient(app).post("/api/rooms/room_01/intake", json={"who": [0]})
     assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
+
+
+def test_the_stylists_style_question_is_saved():
+    """GraphState.questions asks "which style leads?" with answer_field intake.style_lead."""
+    before = Intake(users="couple", budget_sar=9000)
+    after = to_intake({"style_lead": "minimal"}, before)
+    assert after.style_lead == "minimal" and (after.users, after.budget_sar) == ("couple", 9000)
+    assert to_intake({"who": [0]}, after).style_lead == "minimal"  # kept when not answered again
+    with pytest.raises(ValueError):
+        IntakeAnswers.model_validate({"style_lead": "baroque"})  # only the team's style tags
+
+
+def test_route_saves_the_style_lead(client):
+    from backend.app import store
+
+    r = client.post("/api/rooms/room_01/intake", json={"style_lead": "classic_gulf"})
+    assert r.status_code == 200 and r.json()["intake"]["style_lead"] == "classic_gulf"
+    assert store.get_room("room_01").intake.style_lead == "classic_gulf"

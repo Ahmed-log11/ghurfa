@@ -26,12 +26,11 @@ Product sizes are never changed: "bigger" means another real product.
 The changes use ProposedChange from backend/graph/guardrails.py (the team's shape), so the
 /edit route can hold them in a ChangeGate. apply_changes() turns accepted changes into the
 new Room: sizes and prices from the catalog, positions from the changes, checks re-run.
-TEMPORARY (until Person 3's tools exist): choosing *which* product (cheaper / bigger / smaller /
-add / cozy / swap) is Person 3's work: matching.py (ranked shortlist per category), the Stylist
-and budget.py ("cheaper alternatives in the same style that fit the same space"). Those are
-still stubs in main, so the product pick here (_candidates, _typical_first, _swap, _add, _cozy)
-is a simple stand-in: catalog filter + price/size order. When Person 3's tools land, call them
-for the pick and keep only what is ours: the Solver check, the proposal and the ChangeGate.
+Which product (cheaper / bigger / smaller / add / cozy) is chosen with Shaden's matching
+(backend/tools/matching.py: room type, fits the room's size limits, verified, ranked by the
+Style DNA then price); "cheaper" also keeps her budget rule of at least one shared style
+(backend/tools/budget.py). What stays ours: the size rules of each kind (a double bed stays
+double), the Solver check of every candidate, the proposal and the ChangeGate.
 """
 
 from __future__ import annotations
@@ -44,6 +43,8 @@ from pathlib import Path
 from backend.graph.guardrails import ProposedChange
 from backend.graph.state import update_room
 from backend.schemas.room import Room
+from backend.tools.catalog import Catalog, Product
+from backend.tools.matching import match
 from backend.tools.solver.placement import Ctx, Geo, solve
 from backend.tools.solver.rules import check, hard_penalty, to_checks
 
@@ -251,9 +252,46 @@ def _item_from(product: dict, reason: str) -> dict:
             "price_sar": product["price_sar"], "reason": reason}
 
 
-# TEMPORARY stand-in for Person 3's product matching (see the note at the top of this file).
+# --- the product pick: Shaden's matching ----------------------------------------------
+
+_catalogs: dict[int, tuple[int, list[dict], Catalog]] = {}
+
+
+def _product(row: dict) -> Product:
+    """A catalog row (load_catalog) as Shaden's Product. Only what matching reads matters;
+    columns the rows do not carry get a placeholder."""
+    return Product.model_validate({
+        "product_id": row["product_id"], "name": row.get("name") or row["product_id"], "category": row["category"],
+        "store": row.get("store") or "-", "width_cm": row["w_cm"], "depth_cm": row["d_cm"],
+        "height_cm": row["h_cm"], "price_sar": row["price_sar"], "url": row.get("url") or "-",
+        "image_file": row.get("image_file") or "-", "style_tags": row.get("style_tags") or ["minimal"],
+        "added_by": "-", "verified": True, "room_type": row.get("room_type") or "both"})
+
+
+def _catalog_of(rows: list[dict]) -> Catalog:
+    """The same rows as a Catalog for matching (kept while the list is unchanged)."""
+    hit = _catalogs.get(id(rows))
+    if hit is not None and hit[0] == len(rows) and hit[1] is rows:
+        return hit[2]
+    cat = Catalog([_product(r) for r in rows], Path("edits"))
+    if len(_catalogs) > 8:
+        _catalogs.clear()
+    _catalogs[id(rows)] = (len(rows), rows, cat)
+    return cat
+
+
+def _ranked(catalog: list[dict], room: Room, cat: str, *, max_price_sar: float | None = None,
+            exclude: tuple[str, ...] = ()) -> list[dict]:
+    """Candidates for one category, best first, from Shaden's match(): suits the room type,
+    fits the room's size limits, under the price, ranked by the room's style then price."""
+    res = match(room, cat, max_price_sar=max_price_sar, exclude_ids=exclude, include_unverified=True,
+                limit=len(catalog), catalog=_catalog_of(catalog))
+    by_id = {p["product_id"]: p for p in catalog}
+    return [by_id[c.product_id] for c in res.candidates if c.product_id in by_id]
+
+
 def _candidates(catalog, room: Room, cat: str) -> list[dict]:
-    return [p for p in catalog if p["category"] == cat and p["room_type"] in (room.room.type, "both")]
+    return _ranked(catalog, room, cat)
 
 
 def _area(p: dict) -> float:
@@ -270,20 +308,13 @@ def _fits_inside(p: dict, cur: dict) -> bool:
     return p["w_cm"] <= cur["w_cm"] and p["d_cm"] <= cur["d_cm"] and _area(p) < _area(cur)
 
 
-def _room_styles(room: Room) -> set[str]:
-    dna = room.style_dna
-    return {s for s, w in sorted(dna.styles.items(), key=lambda kv: -kv[1])[:2]} if dna and dna.styles else set()
-
-
 def _typical_first(cands: list[dict], room: Room) -> list[dict]:
-    """For "add": the room's style first, then the size closest to what is typical for this
-    category in the catalog (the median footprint). No fixed sizes: it follows the catalog."""
+    """For "add": only sizes usual for this category in the catalog (half to 1.5 times the
+    median footprint), in matching's order (the room's style, then price)."""
     areas = sorted(_area(p) for p in cands)
     median = areas[len(areas) // 2]
     lo, hi = TYPICAL[0] * median, TYPICAL[1] * median
-    usual = [p for p in cands if lo <= _area(p) <= hi] or cands
-    styles = _room_styles(room)
-    return sorted(usual, key=lambda p: (-len(styles & set(p["style_tags"])), abs(_area(p) - median), p["price_sar"]))
+    return [p for p in cands if lo <= _area(p) <= hi] or cands
 
 
 # --- each kind -----------------------------------------------------------------------
@@ -404,19 +435,22 @@ def _swap(room: Room, d: dict, req: EditRequest, catalog) -> Proposal:
             return Proposal(req.kind, f"The {_name(cat)} is one of your own pieces: I keep it.")
     cur = d["items"][i]
     tags = set(next((p["style_tags"] for p in catalog if p["product_id"] == cur["product_id"]), []))
-    same = lambda p: -len(tags & set(p["style_tags"]))  # noqa: E731 (same style first)
-    pool = [p for p in _candidates(catalog, room, cat) if p["product_id"] != cur["product_id"]]
     size = f"{cur['w_cm']:.0f} x {cur['d_cm']:.0f} cm"
-    if req.kind == "cheaper":  # same size class, then the same style, then the smallest saving first
-        pool = sorted((p for p in pool if p["price_sar"] < cur["price_sar"] and _similar(p, cur)),
-                      key=lambda p: (same(p), -p["price_sar"]))
+    if req.kind == "cheaper":
+        # Shaden's budget rule: cheaper, at least one shared style; ours: the same size class
+        pool = [p for p in _ranked(catalog, room, cat, max_price_sar=cur["price_sar"] - 0.01,
+                                   exclude=(cur["product_id"],))
+                if _similar(p, cur) and (not tags or tags & set(p["style_tags"]))]
         none = f"The catalog has no cheaper {_name(cat)} of about the same size ({size})."
-    elif req.kind == "bigger":  # no narrower and no shallower: the next size up first
-        pool = sorted((p for p in pool if _fits_inside(cur, p)), key=lambda p: (_area(p), same(p)))
-        none = f"The catalog has no bigger {_name(cat)} than the one you have ({size})."
-    else:  # smaller: no wider and no deeper: the next size down first
-        pool = sorted((p for p in pool if _fits_inside(p, cur)), key=lambda p: (-_area(p), same(p)))
-        none = f"The catalog has no smaller {_name(cat)} than the one you have ({size})."
+    else:
+        pool = _ranked(catalog, room, cat, exclude=(cur["product_id"],))
+        order = {p["product_id"]: k for k, p in enumerate(pool)}  # matching's rank breaks ties
+        if req.kind == "bigger":  # no narrower and no shallower: the next size up first
+            pool = sorted((p for p in pool if _fits_inside(cur, p)), key=lambda p: (_area(p), order[p["product_id"]]))
+            none = f"The catalog has no bigger {_name(cat)} than the one you have ({size})."
+        else:  # smaller: no wider and no deeper: the next size down first
+            pool = sorted((p for p in pool if _fits_inside(p, cur)), key=lambda p: (-_area(p), order[p["product_id"]]))
+            none = f"The catalog has no smaller {_name(cat)} than the one you have ({size})."
     if not pool:
         return Proposal(req.kind, none)
     for p in pool[:MAX_TRIES]:

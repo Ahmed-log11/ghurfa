@@ -14,6 +14,12 @@ services:
     command: uvicorn backend.app.main:app --host 0.0.0.0 --port 8000 --reload
     ports:
       - "8000:8000"
+    # API keys and GHURFA_* settings from .env (docs/DEPLOY.md lists them). Without this the
+    # container never sees .env: .dockerignore keeps it out of the image and it is not mounted.
+    # DATABASE_URL below still wins over any DATABASE_URL in .env, so local runs use this db.
+    env_file:
+      - path: .env
+        required: false
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-ghurfa}:${POSTGRES_PASSWORD:-ghurfa}@db:5432/${POSTGRES_DB:-ghurfa}
     volumes:

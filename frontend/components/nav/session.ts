@@ -1,28 +1,82 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { api, getToken, type RoomSummary, type User } from '@/lib/api';
 
-// MOCK until accounts exist in the backend (needs user_id on the Room + auth endpoints, see docs/API.md).
-// Preview the signed-in nav by opening the page with ?as=user
+/** What the nav needs about the signed-in user. */
 export type Session = {
   initial: string;
   roomCount: number;
-  /** The room the user hasn't finished, if any. step = how many of the 7 steps are done. */
-  current: { name: { ar: string; en: string }; step: number } | null;
+  /** The most recent room the user hasn't finished, if any. step = how many of the 7 steps are done. */
+  current: { id: string; name: { ar: string; en: string }; step: number } | null;
 };
 
-const MOCK_USER: Session = {
-  initial: 'أ',
-  roomCount: 3,
-  current: { name: { ar: 'غرفة النوم', en: 'bedroom' }, step: 3 },
+export type Account =
+  | { status: 'loading' }
+  | { status: 'signedOut' }
+  | { status: 'signedIn'; user: User; rooms: RoomSummary[] }
+  | { status: 'error'; error: unknown };
+
+/** Room names by type (GET /rooms only sends the type). */
+export const ROOM_NAMES: Record<RoomSummary['type'], { ar: string; en: string }> = {
+  bedroom: { ar: 'غرفة النوم', en: 'Bedroom' },
+  majlis: { ar: 'المجلس', en: 'Majlis' },
 };
 
-/** signedIn: app screens always show the signed-in nav (mock user for now). */
-export function useSession(signedIn = false): Session | null {
-  const [session, setSession] = useState<Session | null>(null);
+// One request pair per page load, shared by every component that asks (nav, profile, guard).
+let pending: Promise<Account> | null = null;
+
+async function fetchAccount(): Promise<Account> {
+  if (!getToken()) return { status: 'signedOut' };
+  try {
+    const [user, rooms] = await Promise.all([api<User>('/auth/me'), api<RoomSummary[]>('/rooms')]);
+    return { status: 'signedIn', user, rooms };
+  } catch (err) {
+    // api() already forgot an expired or revoked token
+    if (!getToken()) return { status: 'signedOut' };
+    return { status: 'error', error: err };
+  }
+}
+
+/** The signed-in user and their rooms (GET /auth/me + GET /rooms). */
+export function useAccount(): Account {
+  const [account, setAccount] = useState<Account>({ status: 'loading' });
   useEffect(() => {
-    const as = new URLSearchParams(window.location.search).get('as');
-    if (signedIn || as === 'user') setSession(MOCK_USER);
-  }, [signedIn]);
-  return session;
+    let live = true;
+    pending ??= fetchAccount();
+    pending.then((a) => { if (live) setAccount(a); });
+    return () => { live = false; };
+  }, []);
+  return account;
+}
+
+/** Nav session: null while loading and when signed out. */
+export function useSession(_signedIn = false): Session | null {
+  const account = useAccount();
+  if (account.status !== 'signedIn') return null;
+  const { user, rooms } = account;
+  const open = rooms.find((r) => r.step < 7); // list is newest first
+  return {
+    initial: (user.name.trim()[0] ?? '?').toUpperCase(),
+    roomCount: rooms.length,
+    current: open ? { id: open.id, name: ROOM_NAMES[open.type], step: open.step } : null,
+  };
+}
+
+/** /signin?next=<this page>, so the user comes back here after signing in. */
+export function signInUrl(): string {
+  return `/signin?next=${encodeURIComponent(window.location.pathname + window.location.search)}`;
+}
+
+/**
+ * Wrap a screen that needs an account: signed-out users (or an expired token) go to
+ * /signin and come back here after. Renders nothing until the session is confirmed.
+ */
+export function RequireSignIn({ children }: { children: ReactNode }): ReactNode {
+  const account = useAccount();
+  useEffect(() => {
+    if (account.status === 'signedOut') window.location.replace(signInUrl());
+  }, [account.status]);
+  // 'error' (e.g. API down) still shows the screen: the screen's own calls will report it.
+  return account.status === 'signedIn' || account.status === 'error' ? children : null;
 }

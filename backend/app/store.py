@@ -9,7 +9,8 @@ Rooms: the Room state (room.py) is saved whole as JSON in `rooms.state`. The own
 save_room / new_room_id exactly as before; create_room, list_rooms and get_room_for_user
 are the user-aware additions.
 
-Database: DATABASE_URL (set by docker-compose.yml). Without it the store falls back to an
+Database: DATABASE_URL (set by docker-compose.yml). In production (GHURFA_ENV=production) it is
+required: check_config() stops the app from starting without it. Otherwise, without it the store falls back to an
 in-memory SQLite database, so `uvicorn` without Docker and the tests still work (data is
 lost on restart). Tables are created on first use. The sample room (data/rooms/
 sample_room.json, id "room_01") is seeded with no owner, as a shared demo room.
@@ -104,11 +105,25 @@ def _normalise_url(url: str) -> str:
     return url
 
 
+def is_production() -> bool:
+    """GHURFA_ENV=production is set on the deployed backend (Railway), never locally or in tests."""
+    return os.environ.get("GHURFA_ENV", "").strip().lower() == "production"
+
+
+def check_config() -> None:
+    """Called by main.py at startup: in production, refuse to start without DATABASE_URL, so a
+    missing variable fails the deploy instead of silently storing everything in memory."""
+    if is_production() and not os.environ.get("DATABASE_URL"):
+        raise RuntimeError("GHURFA_ENV=production but DATABASE_URL is not set: refusing to start "
+                           "with in-memory SQLite (every user and room would be lost on restart)")
+
+
 def init_db(url: str | None = None, seed: bool = True) -> Engine:
     """(Re)connect, create the tables, seed the sample room. Tests call this with a fresh URL."""
     global _engine
     url = url or os.environ.get("DATABASE_URL")
     if not url:
+        check_config()
         log.warning("DATABASE_URL not set: using in-memory SQLite (data is lost on restart)")
         url = "sqlite://"
     url = _normalise_url(url)
@@ -135,8 +150,19 @@ def _db() -> Engine:
     return _engine
 
 
+_last_now: datetime | None = None
+
+
 def _now() -> datetime:
-    return datetime.now(timezone.utc)
+    """UTC now, strictly increasing within this process. Windows clocks tick about every 15 ms,
+    so two rooms saved back to back could get the same time and "newest first" would be a coin toss."""
+    global _last_now
+    with _lock:
+        now = datetime.now(timezone.utc)
+        if _last_now is not None and now <= _last_now:
+            now = _last_now + timedelta(microseconds=1)
+        _last_now = now
+        return now
 
 
 def _aware(dt: datetime) -> datetime:
@@ -226,7 +252,8 @@ def get_room_for_user(room_id: str, user_id: str) -> Room:
 
 
 def list_rooms(user_id: str) -> list[dict[str, Any]]:
-    """The user's rooms, most recently changed first. Rows match RoomSummary (api.py)."""
+    """The user's rooms, most recently changed first. Rows match RoomSummary (api.py), plus
+    "state" (the raw Room state) so routes/rooms.py can work out `step` and `total_sar`."""
     with _db().connect() as conn:
         rows = conn.execute(
             select(rooms.c.id, rooms.c.state, rooms.c.created_at, rooms.c.updated_at)
@@ -241,6 +268,7 @@ def list_rooms(user_id: str) -> list[dict[str, Any]]:
             "length_cm": r.state["room"]["length_cm"],
             "created_at": _aware(r.created_at),
             "updated_at": _aware(r.updated_at),
+            "state": r.state,
         }
         for r in rows
     ]

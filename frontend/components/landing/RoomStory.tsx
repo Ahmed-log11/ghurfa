@@ -4,7 +4,8 @@ import dynamic from 'next/dynamic';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { damp, story } from './store';
 import { clamp, seg, STEPS, stepIndex, T, roomProgress } from './timeline';
-import { SAMPLE_TOTAL, type Copy, type Lang } from './content';
+import { useTranslations } from 'next-intl';
+import { SAMPLE_TOTAL } from './content';
 import { buildLabels, LabelLayer } from './three/labels';
 import FloorPlan from './FloorPlan';
 import s from './landing.module.css';
@@ -15,8 +16,12 @@ const Scene = dynamic(() => import('./three/Scene'), { ssr: false });
  * "How it works": a pinned section. The 3D room on one side, the 3 steps on the other.
  * Scroll through it and the room goes empty → first pieces → finished.
  */
-export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
-  const labels = useMemo(() => buildLabels(t, lang), [t, lang]);
+type Step = { n: string; title: string; body: string; totalLabel?: string };
+
+export default function RoomStory() {
+  const t = useTranslations('landing');
+  const steps = t.raw('steps') as Step[];
+  const labels = useMemo(() => buildLabels(t), [t]);
   const section = useRef<HTMLElement>(null);
   // Only the active step lives in React state; fills and the total are written straight to the DOM
   // each frame, so scrolling never re-renders this section (or the 3D canvas inside it).
@@ -79,14 +84,14 @@ export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
 
 
   return (
-    <section ref={section} id="how" className={s.story} aria-label={t.howEyebrow}>
+    <section ref={section} id="how" className={s.story} aria-label={t('howEyebrow')}>
       <div className={s.sticky}>
         <FloorPlan className={s.planBg} />
         <div className={s.howGrid}>
           <div className={s.steps}>
-            <p className={s.eyebrow}>{t.howEyebrow}</p>
+            <p className={s.eyebrow}>{t('howEyebrow')}</p>
             <ol className={s.stepList}>
-              {t.steps.map((step, i) => {
+              {steps.map((step, i) => {
                 const on = i === active;
                 return (
                   <li key={step.n} className={on ? s.stepOn : s.stepOff} aria-current={on ? 'step' : undefined}>
@@ -97,11 +102,11 @@ export default function RoomStory({ t, lang }: { t: Copy; lang: Lang }) {
                       <span className={s.stepNum}>{step.n}</span>
                       <h3 className={s.stepTitle}>{step.title}</h3>
                       <p className={s.stepBody}>{step.body}</p>
-                      {i === 2 && 'totalLabel' in step && (
+                      {i === 2 && step.totalLabel && (
                         <div ref={totalBox} className={s.total} style={{ opacity: 0 }}>
                           <span className={s.totalLabel}>{step.totalLabel}</span>
                           <span className={s.totalValue}>
-                            <span ref={totalNum}>0</span> {t.sar}
+                            <span ref={totalNum}>0</span> {t('sar')}
                           </span>
                         </div>
                       )}

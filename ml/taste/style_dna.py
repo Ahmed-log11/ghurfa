@@ -140,7 +140,11 @@ def get_vision_model():
         return None
     from langchain.chat_models import init_chat_model
 
-    return init_chat_model(spec, temperature=0)
+    # temperature=0 keeps readings stable, but newer Claude models refuse a non-default
+    # temperature; the strict JSON parsing below keeps their answers in shape anyway.
+    provider = spec.split(":", 1)[0].strip().lower()
+    kwargs = {} if provider == "anthropic" else {"temperature": 0}
+    return init_chat_model(spec, **kwargs)
 
 
 class ImageReading(BaseModel):

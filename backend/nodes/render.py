@@ -6,5 +6,134 @@ Purpose: Render node: generates the render, checks it matches the layout, retrie
 Reads (Room state): photos, items
 Writes (Room state): renders
 
-Stub only: no logic yet. See docs/API.md and docs/team/ for the contract.
+Flow: pick the photo that shows the most placed items -> project the layout into it
+(backend/tools/render.py) -> paste the real product photos into their boxes -> the image
+model (fal.ai) makes it photoreal without changing the products -> check against the guide
+(Gemini) -> retry up to 3 times. Without FAL_KEY, or if the API fails, the pasted image is
+the render (always in the right place, verified=False).
+
+Keys (environment): FAL_KEY for the image model, GEMINI_API_KEY for the check (free tier).
+With FAL_KEY but no GEMINI_API_KEY there is no check: one try, verified=False.
+
+Files: renders are saved under $GHURFA_RENDERS_DIR (default data/renders), served as
+/renders/<room_id>/<render_id>.png.
 """
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+from typing import Callable
+
+from PIL import Image
+
+from backend.graph.events import step
+from backend.graph.state import GraphState, node_update
+from backend.nodes.room_scout import fit, photo_path
+from backend.schemas.room import Photo, Render, Room
+from backend.tools import render as rt
+
+NODE = "render"
+LABEL = "Render"
+MAX_RETRIES = 3        # docs/API.md: the render check loop stops after 3 tries
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+# (pasted image, guide, product photos, prompt) -> photoreal image
+Renderer = Callable[[Image.Image, Image.Image, list, str], Image.Image]
+# (guide, render, boxes) -> (passed, missing box numbers)
+Checker = Callable[[Image.Image, Image.Image, list], tuple[bool, list[int]]]
+
+
+def renders_dir() -> Path:
+    return Path(os.environ.get("GHURFA_RENDERS_DIR", REPO_ROOT / "data" / "renders"))
+
+
+def default_models() -> tuple[Renderer | None, Checker | None]:
+    """fal.ai renderer if FAL_KEY is set, Gemini checker if GEMINI_API_KEY is set."""
+    fal_key, gemini_key = os.environ.get("FAL_KEY"), os.environ.get("GEMINI_API_KEY")
+    names = rt.product_names()
+    renderer = (lambda pasted, guide, refs, prompt: rt.fal_render(pasted, refs, prompt, fal_key)) if fal_key else None
+    checker = (lambda guide, img, boxes: rt.gemini_check(guide, img, boxes, names, gemini_key)) if gemini_key else None
+    return renderer, checker
+
+
+def best_photo(room: Room) -> tuple[Photo, Image.Image, list[rt.ItemBox]] | None:
+    """The readable photo that shows the most items, with its item boxes."""
+    best = None
+    for photo in room.photos:
+        try:
+            img = Image.open(photo_path(photo)).convert("RGB")
+        except OSError:
+            continue
+        boxes = rt.project_items(room.room, room.items, photo.wall, img.size, photo.corners)
+        if best is None or len(boxes) > len(best[2]):
+            best = (photo, img, boxes)
+    return best
+
+
+def save(room_id: str, image: Image.Image, n: int) -> tuple[str, str]:
+    rid = f"r_{n}"
+    folder = renders_dir() / room_id
+    folder.mkdir(parents=True, exist_ok=True)
+    image.save(folder / f"{rid}.png")
+    return rid, f"/renders/{room_id}/{rid}.png"
+
+
+def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | None = None) -> dict:
+    """Reads: photos, items. Writes: renders.
+
+    models: (renderer, checker). None = Gemini if GEMINI_API_KEY is set; (None, None) = offline composite.
+    """
+    room = state["room"]
+    renderer, checker = models if models is not None else default_models()
+
+    def done(text: str, **fields) -> dict:
+        return node_update(NODE, room, events=[step(NODE, LABEL, fit(text))], **fields)
+
+    if not any(i.is_placed for i in room.items):
+        return done("No furniture placed yet, so there is nothing to render.")
+    picked = best_photo(room)
+    if picked is None:
+        return done("No room photo to render into. Add a photo of a wall.")
+    photo, img, boxes = picked
+    if not boxes:
+        return done(f"None of the furniture is visible from the {photo.wall} wall photo.")
+    boxes = boxes[: rt.MAX_ITEMS_IN_PROMPT]
+
+    guide = rt.guide_image(img, boxes)
+    pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners)   # real products, right places
+    result, verified, tries = None, False, 0
+    if renderer is not None:
+        prompt = rt.render_prompt(boxes, rt.product_names())
+        refs = [rt.product_image(b.item.product_id) for b in boxes]
+        for tries in range(1, MAX_RETRIES + 1):
+            try:
+                candidate = renderer(pasted, guide, refs, prompt)
+            except Exception:       # API down, quota, bad answer: try again, then fall back
+                continue
+            result = candidate
+            if checker is None:     # nothing to check with: keep the first render, do not pay for more
+                break
+            try:
+                passed, _ = checker(guide, candidate, boxes)
+            except Exception:       # checker down: keep the render, count it as not verified
+                passed = False
+            if passed:
+                verified = True
+                break
+
+    simple = result is None
+    if simple:
+        result = pasted
+
+    rid, url = save(room.id, result, len(room.renders) + 1)
+    new = Render(id=rid, url=url, source_photo=photo.id, verified=verified)
+    if simple:
+        text = f"Made a simple preview of {len(boxes)} items in your {photo.wall} wall photo."
+    elif verified:
+        text = f"Rendered {len(boxes)} items in your {photo.wall} wall photo and checked the layout."
+    else:
+        text = (f"Rendered your room after {tries} tries; some items may sit off their spot."
+                if checker else f"Rendered {len(boxes)} items in your {photo.wall} wall photo (not checked).")
+    return done(text, renders=[*room.renders, new])
