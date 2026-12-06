@@ -8,3 +8,5 @@ node_modules
 ml/**/*.ipynb
 data/catalog/models
 data/catalog/images
+data/uploads
+.snap_tmp*

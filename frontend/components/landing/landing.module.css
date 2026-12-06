@@ -6,15 +6,15 @@
   overflow-x: clip;
 }
 
-/* Arabic headings use IBM Plex Sans Arabic; English headings use Instrument Serif. */
+/* Arabic headings use Markazi Text; English headings use Instrument Serif. */
 .heroTitle, .sectionTitle, .stepTitle, .journeyLabel, .cardKey, .logoEn, .totalValue {
   font-family: var(--font-display);
   font-weight: 400;
   letter-spacing: -0.01em;
 }
 :global([lang='ar']) .heroTitle, :global([lang='ar']) .sectionTitle, :global([lang='ar']) .stepTitle,
-:global([lang='ar']) .journeyLabel, :global([lang='ar']) .cardKey {
-  font-family: var(--font-ar);
+:global([lang='ar']) .journeyLabel, :global([lang='ar']) .cardKey, :global([lang='ar']) .bandTitle {
+  font-family: var(--font-ar-display);
   font-weight: 500;
   letter-spacing: 0;
 }
@@ -146,7 +146,7 @@
 .bandText > * { max-width: 520px; }
 .bandEyebrow { margin: 0; font-size: 14px; letter-spacing: 0.04em; color: var(--twist); }
 .bandTitle { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: clamp(44px, 6vw, 84px); line-height: 1; }
-:global([lang='ar']) .bandTitle { font-family: var(--font-ar); font-weight: 500; line-height: 1.25; }
+:global([lang='ar']) .bandTitle { line-height: 1.2; }
 
 /* ---------- static sections ---------- */
 .section { position: relative; max-width: 1280px; margin: 0 auto; padding: 120px clamp(20px, 4vw, 48px) 40px; }
@@ -197,3 +197,25 @@
   .waveGhost { display: none; }
 }
 
+
+/* ---------- Arabic sizes ----------
+   Markazi runs smaller than Instrument Serif, and Arabic body text needs ~10% more size than Latin to read the same. */
+:global([lang='ar']) .heroTitle { font-size: clamp(54px, 7.4vw, 104px); line-height: 1.15; }
+:global([lang='ar']) .sectionTitle { font-size: clamp(42px, 4.9vw, 70px); line-height: 1.2; }
+:global([lang='ar']) .stepTitle { font-size: clamp(30px, 3vw, 42px); line-height: 1.2; }
+:global([lang='ar']) .journeyLabel { font-size: clamp(38px, 4.6vw, 66px); }
+:global([lang='ar']) .bandTitle { font-size: clamp(52px, 7vw, 96px); }
+:global([lang='ar']) .cardKey { font-size: 46px; }
+:global([lang='ar']) .eyebrow { font-size: 15px; letter-spacing: 0; }
+:global([lang='ar']) .heroBody { font-size: 19px; line-height: 1.75; }
+:global([lang='ar']) .hint { font-size: 14px; }
+:global([lang='ar']) .stepBody { font-size: 16.5px; line-height: 1.8; }
+:global([lang='ar']) .totalLabel { font-size: 14px; }
+:global([lang='ar']) .cardTitle { font-size: 20px; }
+:global([lang='ar']) .cardBody { font-size: 16px; line-height: 1.75; }
+:global([lang='ar']) .roomNote { font-size: 12.5px; }
+@media (max-width: 760px) {
+  :global([lang='ar']) .heroBody { font-size: 17px; }
+  :global([lang='ar']) .stepTitle { font-size: 28px; }
+  :global([lang='ar']) .sectionTitle { font-size: clamp(34px, 9.5vw, 46px); }
+}

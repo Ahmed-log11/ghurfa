@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef } from 'react';
+import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
 import s from '../flow.module.css';
 
@@ -8,7 +9,9 @@ const CAM = 'M3 8h3l2-3h8l2 3h3v11H3z M12 17a4 4 0 1 0 0-8 4 4 0 0 0 0 8z';
 const PLUS = 'M12 5v14 M5 12h14';
 
 /** Step 1 · room type, tape-measure sizes, wall photos. */
-export default function StepRoom({ st, set, t, lang }: StepProps) {
+export default function StepRoom({ st, set }: StepProps) {
+  const t = useTranslations('design');
+  const c = useTranslations('common');
   const file = useRef<HTMLInputElement>(null);
   const [w, l] = st.dims;
   const scale = 200 / Math.max(w || 1, l || 1);
@@ -24,18 +27,18 @@ export default function StepRoom({ st, set, t, lang }: StepProps) {
     <div className={s.split}>
       <div className={s.wide}>
         <div className={s.group}>
-          <span className={s.label}>{t.roomType}</span>
+          <span className={s.label}>{t('roomType')}</span>
           <div className={s.chips}>
-            {t.types.map((label, i) => (
+            {(t.raw('types') as string[]).map((label, i) => (
               <button key={label} type="button" className={s.chip} aria-pressed={st.type === i} onClick={() => set({ type: i })}>{label}</button>
             ))}
           </div>
         </div>
 
         <div className={s.group}>
-          <span className={s.label}>{t.dims}</span>
+          <span className={s.label}>{t('dims')}</span>
           <div className={s.dims}>
-            {t.dimLabels.map((label, i) => (
+            {(t.raw('dimLabels') as string[]).map((label, i) => (
               <label key={label} className={s.dim}>
                 <span className={s.label}>{label}</span>
                 <span className={s.dimRow}>
@@ -52,16 +55,16 @@ export default function StepRoom({ st, set, t, lang }: StepProps) {
                       set({ dims: d });
                     }}
                   />
-                  <span className={s.label}>{t.cm}</span>
+                  <span className={s.label}>{c('cm')}</span>
                 </span>
               </label>
             ))}
           </div>
-          <p className={s.note}>{t.noGuess}</p>
+          <p className={s.note}>{t('noGuess')}</p>
         </div>
 
         <div className={s.group}>
-          <span className={s.label}>{t.photos}</span>
+          <span className={s.label}>{t('photos')}</span>
           <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} />
           <div className={s.walls}>
             {[0, 1, 2, 3].map((i) => {
@@ -69,13 +72,13 @@ export default function StepRoom({ st, set, t, lang }: StepProps) {
               return src ? (
                 <div key={i} className={s.wallSlot} style={{ borderStyle: 'solid', borderColor: 'var(--secondary)' }}>
                   <img src={src} alt="" className={s.wallImg} />
-                  <span className={s.wallTag}>{t.wall} {i + 1}</span>
-                  <button type="button" className={s.xBtn} aria-label={`${t.removePhoto} ${i + 1}`} onClick={() => set({ photos: st.photos.filter((_, j) => j !== i) })}>×</button>
+                  <span className={s.wallTag}>{t('wallTag', { n: i + 1 })}</span>
+                  <button type="button" className={s.xBtn} aria-label={t('removePhoto', { n: i + 1 })} onClick={() => set({ photos: st.photos.filter((_, j) => j !== i) })}>×</button>
                 </div>
               ) : (
                 <button key={i} type="button" className={s.wallSlot} style={{ background: 'transparent', font: 'inherit' }} onClick={() => file.current?.click()}>
                   <svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d={i === st.photos.length ? CAM : PLUS} /></svg>
-                  <span>{t.wall} {i + 1} · {t.addPhoto}</span>
+                  <span>{t('wallAdd', { n: i + 1 })}</span>
                 </button>
               );
             })}
@@ -84,14 +87,14 @@ export default function StepRoom({ st, set, t, lang }: StepProps) {
       </div>
 
       <div className={`${s.side} ${s.card}`} style={{ alignItems: 'center' }}>
-        <span className={s.label} style={{ alignSelf: 'stretch' }}>{t.planTitle}</span>
+        <span className={s.label} style={{ alignSelf: 'stretch' }}>{t('planTitle')}</span>
         <div className={s.planBox}>
           <div className={s.plan} style={{ width: Math.round((w || 0) * scale), height: Math.round((l || 0) * scale) }}>
-            <span className={s.planW}>{w} {t.cm}</span>
-            <span className={s.planL}>{l} {t.cm}</span>
+            <span className={s.planW}>{w} {c('cm')}</span>
+            <span className={s.planL}>{l} {c('cm')}</span>
           </div>
         </div>
-        <span className={s.small}>{t.area}: {((w * l) / 10000).toFixed(1)} {lang === 'ar' ? 'م²' : 'm²'}</span>
+        <span className={s.small}>{t('area', { area: ((w * l) / 10000).toFixed(1) })}</span>
       </div>
     </div>
   );
