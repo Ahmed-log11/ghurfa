@@ -180,7 +180,7 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: too big for this room")
         if p.category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             problems.append(f"{p.product_id}: rug too small for this room (a runner or mat)")
-        if p.category == "bed" and (mw := bed_min_width(room)) and p.width_cm < mw:
+        if p.category == "bed" and (mw := bed_min_width(room)) and min(p.width_cm, p.depth_cm) < mw:
             problems.append(f"{p.product_id}: bed too narrow for {room.intake.users} (needs {mw:g} cm or more)")
         if p.product_id in plan.owned:
             problems.append(f"{p.product_id}: the user already owns it")

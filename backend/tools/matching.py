@@ -297,7 +297,7 @@ def match(
             dropped["fits"] += 1
         elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
-        elif min_bed and p.width_cm < min_bed:
+        elif min_bed and min(p.width_cm, p.depth_cm) < min_bed:  # some rows store length as width
             dropped["fits"] += 1
         elif max_price_sar is not None and p.price_sar > max_price_sar:
             dropped["price"] += 1
