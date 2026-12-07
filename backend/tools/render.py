@@ -51,11 +51,11 @@ CATALOG_DIR = REPO_ROOT / "data" / "catalog"
 CAMERA_HEIGHT_CM = 140      # phone held at chest height
 CAMERA_FOV_DEG = 70         # typical phone main camera, across the long side of the photo
 MIN_DEPTH_CM = 30           # closer than this to the camera: not in the photo
-# A piece this close to the phone, or covering this much of the photo, stands where the photographer
-# stood (behind or right beside the camera): it cannot be shown in this photo, so it is left out of it.
-# (The 3D still shows it: it is in the room, just not in front of this camera.)
-TOO_CLOSE_CM = 100.0
-MAX_BOX_SHARE = 0.5
+# A piece standing where the photographer stood (the phone is over its footprint, or within this margin of
+# it) cannot be in this photo: it is left out of it. (The 3D still shows it: it is in the room, just not in
+# front of this camera.) A big piece in front of the camera stays, however much of the photo it covers:
+# a bed seen from its foot, with its nightstands either side, must show with them.
+PHOTOGRAPHER_MARGIN_CM = 20.0
 LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
 CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
 FLAT_CM = 5                 # rugs and prayer mats: drawn first, under everything
@@ -287,6 +287,16 @@ def stand_heights(room: RoomInfo, items: list[Item]) -> list[float]:
     return out
 
 
+def _at_photographer(cam: Camera, item: Item) -> bool:
+    """The phone (seen from above) is over the item's footprint, or within PHOTOGRAPHER_MARGIN_CM of it."""
+    eye = -cam.R.T @ cam.T
+    rad = math.radians(item.rotation_deg or 0)
+    dx, dy = eye[0] - item.x_cm, eye[1] - item.y_cm
+    along, across = dx * math.cos(rad) + dy * math.sin(rad), -dx * math.sin(rad) + dy * math.cos(rad)
+    return (abs(along) <= item.w_cm / 2 + PHOTOGRAPHER_MARGIN_CM
+            and abs(across) <= item.d_cm / 2 + PHOTOGRAPHER_MARGIN_CM)
+
+
 def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],
                   corners: list[tuple[float, float]] | None = None) -> list[ItemBox]:
     """Boxes of all placed items that show up in a photo of `wall`.
@@ -313,7 +323,7 @@ def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tup
         if x2 - x1 < 4 or y2 - y1 < 4:      # outside the photo or too small to draw
             continue
         _, _, centre = cam.project(np.array([[item.x_cm, item.y_cm, 0.0]]))
-        if centre[0] < TOO_CLOSE_CM or (x2 - x1) * (y2 - y1) > MAX_BOX_SHARE * w_px * h_px:
+        if _at_photographer(cam, item):
             continue                         # where the photographer stood: not in this photo
         out.append(ItemBox(i, item, (x1, y1, x2, y2), float(centre[0]), base[i]))
     return sorted(out, key=lambda b: (b.item.h_cm > FLAT_CM, -b.depth_cm))

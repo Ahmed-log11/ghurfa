@@ -495,6 +495,20 @@ def test_a_piece_behind_the_photographer_is_left_out():
     assert shown == ["bed"]
 
 
+def test_a_bed_seen_from_its_foot_shows_with_its_nightstands():
+    from backend.schemas.room import Item, RoomInfo
+    from backend.tools.render import project_items
+    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    # photo of the north wall; the bed's headboard is on it, so the bed runs towards the phone and fills
+    # most of the photo: it must still be in it, between its two nightstands
+    bed = Item(product_id="p_0006", category="bed", w_cm=180, d_cm=210, h_cm=110, price_sar=1,
+               x_cm=175, y_cm=110, rotation_deg=180, reason="x")
+    stands = [Item(product_id="p_0007", category="nightstand", w_cm=45, d_cm=36, h_cm=59, price_sar=1,
+                   x_cm=x, y_cm=23, rotation_deg=180, reason="x") for x in (55, 295)]
+    shown = sorted(b.item.category for b in project_items(info, [bed, *stands], "north", (400, 300)))
+    assert shown == ["bed", "nightstand", "nightstand"]
+
+
 # --- the 360 view: one realistic photo per wall, and curtains on every window ---
 
 def test_all_walls_makes_one_render_per_wall_photo(room, tmp_path, monkeypatch):
