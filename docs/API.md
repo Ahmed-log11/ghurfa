@@ -129,7 +129,7 @@ Owned items (`intake.keep_items`) are never swapped and not counted in `total_sa
 | `openings[].kind` | `door`, `window`, `ac` |
 | `items[].category` | `bed`, `wardrobe`, `nightstand`, `sofa`, `table`, `rug`, `lighting`, `decor`, `desk_chair`, `prayer_mat`, `tv_unit`, `desk` (same as `docs/CATALOG.md`). `tv_unit` is the TV stand; the TV itself is not a catalog product |
 | `style_dna.styles` keys | `modern_najdi`, `minimal`, `classic_gulf`, `japandi`, `contemporary`, `warm_modern`, `scandinavian` (same as catalog `style_tags`); weights sum to 1 |
-| `intake.style_lead` | One of the style tags, or `null`. The user's answer to the Stylist's `style_lead` question (section 3) |
+| `intake.style_lead` | One of the style tags, or `null`. The style the user picks on screen 4, or their answer to the Stylist's `style_lead` question (section 3) |
 
 ---
 
@@ -226,6 +226,8 @@ camera, so furniture lands at its real size against the wall; without it, the ca
 | `POST` | `/rooms/{id}/taste/palette` | Save a chosen or custom palette | Ahmed |
 | `POST` | `/rooms/{id}/taste/inspiration` | Upload inspiration images (Pinterest screenshots, photos) | Ahmed |
 | `POST` | `/rooms/{id}/taste/pick` | One this-or-that pick (optional game) | Ahmed |
+| `POST` | `/rooms/{id}/taste/shades` | 7 calm shades of one colour (saves nothing) | Raghad |
+| `POST` | `/rooms/{id}/taste/suggest` | The palette agent's 3 palettes for one colour (saves nothing) | Raghad |
 | `GET` | `/rooms/{id}/taste` | Current Style DNA | Ahmed |
 
 `POST /taste/palette` request, either a preset:
@@ -247,6 +249,32 @@ Response: updated `style_dna`.
 ```json
 {"pair_id": "pair_03", "chosen": "a"}
 ```
+
+`POST /taste/shades` request, response (light to dark; the colour itself is one of them):
+```json
+{"color": "#B85C38"}
+```
+```json
+{"shades": ["#F1E8E4", "#E2CAC0", "#D1A594", "#C28066", "#B85C38", "#7A4733", "#4D2F23"]}
+```
+
+`POST /taste/suggest` request (`lang`: `ar` or `en`, the language of names and reasons; default `ar`):
+```json
+{"color": "#D1A594", "lang": "ar"}
+```
+Response: always 3 palettes of 5 colours, light to dark, each with the user's colour:
+```json
+{"palettes": [{"name": "درجات لونك", "why": "...", "colors": ["#F1E8E4", "#E2CAC0", "#D1A594", "#B85C38", "#4D2F23"]}, ...],
+ "source": "agent"}
+```
+`source`: `agent` when Claude made them (`backend/nodes/palette_agent.py`), `rules` when it could
+not (no `ANTHROPIC_API_KEY`, an API error, or palettes that failed the guardrail). The screen shows
+both the same way. The palette the user picks is saved with `POST /taste/palette` (custom colors).
+
+Screen 4 flow: a colour, then one of its shades (`/taste/shades`), then one of 3 palettes
+(`/taste/suggest`), saved with `/taste/palette`; then a style (Modern, Classic or Minimalist,
+saved as `intake.style_lead` = `contemporary`, `classic_gulf` or `minimal` through
+`POST /rooms/{id}/intake` with `{"style_lead": "..."}`); then inspiration images.
 
 `GET /taste` response: the current `style_dna`, or `null` if there is none yet.
 

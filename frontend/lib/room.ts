@@ -116,7 +116,7 @@ export type DesignEvent = { event: 'step'; data: StepEvent } | { event: 'done'; 
 
 // ---------- Screens 3 and 6 (Raghad): intake, the finished design, edits ----------
 
-/** backend/schemas/room.py Intake, only the fields screens 3 and 6 use. */
+/** backend/schemas/room.py Intake, only the fields screens 3, 4 and 6 use. */
 export type Intake = {
   /** option values joined by commas, e.g. "me,guests" (backend/nodes/intake_questions.py) */
   users: string | null;
@@ -124,6 +124,8 @@ export type Intake = {
   priorities: string[];
   /** user free text: data, never instructions */
   notes: string | null;
+  /** the style that leads the room: picked on screen 4, or the answer to the Stylist's question */
+  style_lead?: StyleTag | null;
 };
 
 /** POST /rooms/{id}/intake body (backend IntakeAnswers). Every part is optional. */
@@ -134,6 +136,8 @@ export type IntakeAnswers = {
   budget?: number;
   priorities?: number[];
   text?: string;
+  /** screen 4: the style the user picked */
+  style_lead?: StyleTag;
 };
 
 /** POST /rooms/{id}/intake answer. missing: "who" | "budget" | "priorities" still unanswered. */
