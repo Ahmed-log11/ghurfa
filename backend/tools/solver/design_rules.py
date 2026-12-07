@@ -29,10 +29,14 @@ BED_SIDE_ZONE_CM = 50.0      # strip along each side of the bed where only night
 LIGHTING_WALL_MAX_GAP_CM = 15.0  # a floor lamp stands against a wall, never out in the room
 TALL_FURNITURE_MIN_H_CM = 150.0  # wardrobes / decor this tall stand against a wall
 # Table lamps and small decor stand ON a surface (a nightstand first), not on the floor.
-# A lamp or decor piece at most this tall is a tabletop piece; taller ones (floor lamps, plants) stay on the floor.
+# A piece at most this tall is a tabletop piece; taller ones stay on the floor. Lamps up to 100 cm go on
+# the nightstand (big table lamps too); only real floor lamps, taller than that, stand on the floor.
 TABLETOP_CATS = ("lighting", "decor")
-TABLETOP_MAX_H_CM = 60.0
+TABLETOP_MAX_H_CM = {"lighting": 100.0, "decor": 60.0}
 SURFACE_CATS = ("nightstand", "desk", "tv_unit", "table")   # where tabletop pieces go, in this order
+# The bed stands in the middle of its headboard wall when the room allows it (its nightstands and the
+# rug under it move with it). Off by at most this much counts as the middle.
+BED_CENTRE_TOLERANCE_CM = 2.0
 TALL_FURNITURE_MIN_W_CM = 40.0
 WINDOW_SILL_CM = 100.0       # default sill: anything taller may not stand in front of a window
 WINDOW_ZONE_DEPTH_CM = 40.0  # ...within this distance of the window

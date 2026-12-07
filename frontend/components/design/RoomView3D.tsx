@@ -156,7 +156,7 @@ function OpeningPlane({ o, W, L, H }: { o: Opening; W: number; L: number; H: num
 // Table lamps and small decor stand on a nightstand, desk or table (the solver puts them there, at its
 // centre): drawn on top of it. Same test as backend/tools/solver/rules.py surfaces_in_use.
 const TABLETOP = new Set(['lighting', 'decor']);
-const TABLETOP_MAX_H = 60;
+const TABLETOP_MAX_H: Record<string, number> = { lighting: 100, decor: 60 };   // design_rules.TABLETOP_MAX_H_CM
 const SURFACES = new Set(['nightstand', 'desk', 'tv_unit', 'table']);
 
 /** The item's floor footprint (cm), turned by its rotation. */
@@ -167,7 +167,7 @@ function footprint(it: Item): [number, number] {
 
 /** How high (m) an item stands: the height of the surface under it, or 0 on the floor. */
 function standHeight(it: Item, items: Item[]): number {
-  if (!TABLETOP.has(it.category) || it.h_cm > TABLETOP_MAX_H) return 0;
+  if (!TABLETOP.has(it.category) || it.h_cm > TABLETOP_MAX_H[it.category]) return 0;
   const host = items.find((s) => {
     if (s === it || !SURFACES.has(s.category)) return false;
     const [fw, fd] = footprint(s);

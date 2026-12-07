@@ -139,7 +139,7 @@ def layout_from_room(room: dict) -> list[Optional[Pose]]:
 
 def is_tabletop(spec: Spec) -> bool:
     """A table lamp or a small decor piece: it can stand on a nightstand, desk or table."""
-    return spec.cat in TABLETOP_CATS and spec.h <= TABLETOP_MAX_H_CM
+    return spec.cat in TABLETOP_CATS and spec.h <= TABLETOP_MAX_H_CM[spec.cat]
 
 
 def surfaces_in_use(ctx: Ctx, layout, rects=None) -> dict[int, int]:

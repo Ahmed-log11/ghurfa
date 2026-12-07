@@ -26,8 +26,10 @@ from typing import Optional
 
 from . import geometry as G
 from .geometry import EPS, WALLS
-from .design_rules import BED_FOOT_MIN_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM, SURFACE_CATS
-from .rules import (BODY_CM, MARGIN_CM, Ctx, Geo, all_pass, evaluate, hard_penalty, is_tabletop, surfaces_in_use,
+from .design_rules import (BED_CENTRE_TOLERANCE_CM, BED_FOOT_MIN_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM,
+                           NIGHTSTAND_MAX_GAP_CM, SURFACE_CATS)
+from .rules import (BODY_CM, MARGIN_CM, Ctx, Geo, all_pass, back_wall, evaluate, hard_penalty, is_tabletop,
+                    surfaces_in_use,
                     to_checks)
 
 WALL_CATS = frozenset({"bed", "wardrobe", "nightstand", "sofa", "desk", "tv_unit"})
@@ -616,6 +618,79 @@ def _lift(sub_geo: Geo, keep, n, ctx: Ctx) -> Geo:
     return Geo(ctx, poses, partial=True)
 
 
+def _bed_group(ctx: Ctx, poses: list, b: int) -> tuple[list[int], int, float]:
+    """The bed, its nightstands, the rug under it and what stands on the nightstands; the axis along the
+    headboard wall (0 = x, 1 = y) and how far the bed is from the middle of that wall (cm, signed)."""
+    wall = back_wall(poses[b])
+    along = 0 if wall in ("north", "south") else 1               # x along north/south walls, y along east/west
+    shift = (ctx.W if along == 0 else ctx.L) / 2 - poses[b][along]
+    bed_rect = ctx.rect(b, poses[b])
+    group = [b]
+    for j, s in enumerate(ctx.items):
+        if j == b or poses[j] is None:
+            continue
+        r = ctx.rect(j, poses[j])
+        if s.cat == "nightstand" and back_wall(poses[j]) == wall \
+                and G.rect_gap(r, bed_rect) <= NIGHTSTAND_MAX_GAP_CM + MARGIN_CM:
+            group.append(j)
+        elif s.flat and bed_rect[0] <= poses[j][0] <= bed_rect[2] and bed_rect[1] <= poses[j][1] <= bed_rect[3]:
+            group.append(j)                                         # the rug under the bed
+    group += [i for i, host in surfaces_in_use(ctx, poses).items() if host in group]
+    return group, along, shift
+
+
+def _moved(poses: list, group: list[int], along: int, shift: float) -> list:
+    out = list(poses)
+    for j in group:
+        p = list(out[j])
+        p[along] = round((p[along] + shift) / SNAP) * SNAP
+        out[j] = tuple(p)
+    return out
+
+
+def off_centre_beds(ctx: Ctx, poses: list, fixed: dict) -> list[int]:
+    """Beds that can move (not pinned, nor their nightstands) and are not in the middle of their wall."""
+    out = []
+    for b, spec in enumerate(ctx.items):
+        if spec.cat != "bed" or poses[b] is None or b in fixed or back_wall(poses[b]) is None:
+            continue
+        group, _, shift = _bed_group(ctx, poses, b)
+        if abs(shift) > BED_CENTRE_TOLERANCE_CM and not any(j in fixed for j in group):
+            out.append(b)
+    return out
+
+
+def centre_beds(ctx: Ctx, poses: list, fixed: dict) -> list:
+    """Moves each bed to the middle of its headboard wall, with its nightstands, what stands on them and the
+    rug under it, all together along the wall. Kept only if every hard rule still passes (or the layout
+    was failing anyway and gets no worse); else tries 3/4, 1/2 and 1/4 of the way, then leaves it."""
+    poses = list(poses)
+    for b in off_centre_beds(ctx, poses, fixed):
+        group, along, shift = _bed_group(ctx, poses, b)
+        before = evaluate(ctx, poses, soft=False)
+        was_ok, before_pen = all_pass(before), sum(o.penalty for o in before)
+        for part in (1.0, 0.75, 0.5, 0.25):
+            trial = _moved(poses, group, along, shift * part)
+            after = evaluate(ctx, trial, soft=False)
+            if all_pass(after) or (not was_ok and sum(o.penalty for o in after) <= before_pen):
+                poses = trial
+                break
+    return poses
+
+
+def centre_beds_again(ctx: Ctx, poses: list, fixed: dict, seed: int, iters: int, restarts: int) -> list:
+    """If a bed is still off the middle (something was in the way), pin the bed group in the middle and
+    place everything else again around it. Used only if that layout passes every hard rule."""
+    for b in off_centre_beds(ctx, poses, fixed):
+        group, along, shift = _bed_group(ctx, poses, b)
+        moved = _moved(poses, group, along, shift)
+        pinned = {**fixed, **{j: moved[j] for j in group}}
+        trial, _, _ = optimize(ctx, pinned, seed, max(500, iters // 2), max(1, restarts // 2))   # lighter: the bed is fixed
+        if all_pass(evaluate(ctx, trial, soft=False)):
+            poses = trial
+    return poses
+
+
 def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
     """Puts each table lamp / small decor piece on top of a surface: a nightstand first, then a desk,
     TV unit or table, one piece per surface, in the middle of it and turned like it. Pieces the user
@@ -661,6 +736,8 @@ def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, r
         if r[0] < -EPS or r[1] < -EPS or r[2] > ctx.W + EPS or r[3] > ctx.L + EPS:
             poses[i] = None
             notes.append(f"{ctx.items[i].cat}[{i}] does not fit inside the room: left unplaced")
+    poses = centre_beds(ctx, poses, fixed)         # the bed in the middle of its wall, its nightstands with it
+    poses = centre_beds_again(ctx, poses, fixed, seed, iters, restarts)   # something in the way: re-place the rest
     poses = place_on_surfaces(ctx, poses, fixed)   # table lamps and small decor go on the nightstands
     outcomes = evaluate(ctx, poses, measure=True)
     requests = []
