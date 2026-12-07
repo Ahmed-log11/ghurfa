@@ -255,6 +255,22 @@ export function savePalette(id: string, colors: string[]): Promise<StyleDNA> {
   return api<StyleDNA>(`/rooms/${encodeURIComponent(id)}/taste/palette`, { method: 'POST', body });
 }
 
+/** One palette from the palette agent: a short name, why it suits the colour, 5 colours light to dark. */
+export type SuggestedPalette = { name: string; why: string; colors: string[] };
+/** source: 'agent' = Claude made them, 'rules' = colour rules (no Claude, or it failed). */
+export type SuggestResponse = { palettes: SuggestedPalette[]; source: 'agent' | 'rules' };
+
+/** POST /rooms/{id}/taste/shades → 7 shades of the colour, light to dark. Saves nothing. */
+export function getShades(id: string, color: string, signal?: AbortSignal): Promise<string[]> {
+  return api<{ shades: string[] }>(`/rooms/${encodeURIComponent(id)}/taste/shades`, { method: 'POST', body: { color }, signal })
+    .then((r) => r.shades);
+}
+
+/** POST /rooms/{id}/taste/suggest → the palette agent's 3 palettes for this colour. Saves nothing; a few seconds. */
+export function suggestPalettes(id: string, color: string, lang: 'ar' | 'en', signal?: AbortSignal): Promise<SuggestResponse> {
+  return api<SuggestResponse>(`/rooms/${encodeURIComponent(id)}/taste/suggest`, { method: 'POST', body: { color, lang }, signal });
+}
+
 /** POST /rooms/{id}/taste/inspiration (multipart, one "images" field per file, at most 10). Slow: ~2-3 s per image. */
 export function uploadInspiration(id: string, files: File[]): Promise<InspirationResponse> {
   const form = new FormData();
