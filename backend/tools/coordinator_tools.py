@@ -166,6 +166,7 @@ TOOLS: list[dict] = [
             "Prepare up to 3 changes to the design, solved together by the Solver. Nothing changes until the user "
             "says yes. Kinds: move (category + wall: north, south, east, west, window, door), remove (category), "
             "add (category), cheaper / bigger / smaller (category, or null for cheaper = the priciest piece), "
+            "another (category: the next product in the ranking, within the budget), "
             "swap (category + product_id from search_catalog), cozy (warmer feel), space (wider walkway). "
             "The result says whether every rule passes and what it costs or saves."),
         "strict": True,

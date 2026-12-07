@@ -370,12 +370,8 @@
       "rug": "Rug", "lighting": "Lamp", "decor": "Decor", "desk_chair": "Desk chair", "prayer_mat": "Prayer mat",
       "tv_unit": "TV unit", "desk": "Desk"
     },
-    "editTitle": "Change the design",
-    "editSafe": "Nothing changes until you confirm.",
     "editHello": "Tell me what to change, for example: a cheaper sofa, or move the bed to the window wall.",
     "editPlaceholder": "Write your change…",
-    "editSend": "Send",
-    "editTyping": "…",
     "editPending": "Proposed change. Apply it?",
     "editApply": "Apply",
     "editKeep": "Keep as is",

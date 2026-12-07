@@ -24,6 +24,15 @@
 .bot { align-self: flex-start; background: var(--bg); }
 .me { align-self: flex-end; background: var(--accent); color: var(--on-accent); }
 
+/* Screen 6 (Raghad): a proposed change, with Apply / Keep */
+.pending { align-self: stretch; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border: 1px solid var(--twist); border-radius: 16px; font-size: 14px; }
+.pending ul { margin: 0; padding-inline-start: 18px; color: var(--muted); font-size: 13px; }
+.actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.apply, .keep { border-radius: 999px; padding: 8px 16px; font: inherit; font-size: 14px; cursor: pointer; }
+.apply { border: 0; background: var(--twist); color: var(--on-accent); }
+.keep { border: 1px solid var(--line); background: transparent; color: var(--text); }
+.apply:disabled, .keep:disabled { opacity: 0.5; cursor: default; }
+
 .form { display: flex; gap: 8px; padding: 12px; border-top: 1px solid var(--line); }
 .input {
   flex: 1; min-width: 0; background: var(--bg); border: 1px solid var(--line); border-radius: 999px;

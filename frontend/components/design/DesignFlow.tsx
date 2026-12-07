@@ -27,6 +27,8 @@ export type StepProps = {
   set: (patch: Partial<FlowState>) => void;
   lang: 'ar' | 'en';
   openChat: () => void;
+  /** Screen 6 (Raghad): opens the assistant to edit the design, with an optional text in its input */
+  askEdit: (text?: string) => void;
 };
 
 /** Steps 1–4 shape the design; once it exists, editing them rebuilds it. */
@@ -51,6 +53,8 @@ export default function DesignFlow() {
   const [pending, setPending] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [chat, setChat] = useState(false);
+  // Screen 6 (Raghad): text for the assistant's input ("Swap the Bed for another one")
+  const [prefill, setPrefill] = useState<{ text: string } | undefined>();
   const [loadErr, setLoadErr] = useState<unknown>(null);
   /** a backend call is running: no double submit, step inputs locked */
   const [busy, setBusy] = useState(false);
@@ -221,7 +225,11 @@ export default function DesignFlow() {
 
   const back = () => goTo(st.step - 1);
 
-  const props: StepProps = { st, set, lang, openChat: () => setChat(true) };
+  const props: StepProps = {
+    st, set, lang, openChat: () => setChat(true),
+    // Screen 6 (Raghad)
+    askEdit: (text = '') => { setPrefill({ text }); setChat(true); },
+  };
 
   return (
     <div className={s.page} dir={dir} lang={lang}>
@@ -320,7 +328,10 @@ export default function DesignFlow() {
         />
       )}
 
-      <AssistantFab context={labels[st.step - 1]} screen={STEP_SCREENS[st.step - 1]} roomId={st.backendRoom?.id} open={chat} onOpenChange={setChat} />
+      <AssistantFab context={labels[st.step - 1]} screen={STEP_SCREENS[st.step - 1]} roomId={st.backendRoom?.id} open={chat} onOpenChange={setChat}
+        // Screen 6 (Raghad): on the finished design the assistant edits it (POST /edit, then the user's yes)
+        edit={st.step === 6 && st.backendRoom ? { room: st.backendRoom, onRoom: (r) => set({ backendRoom: r }) } : undefined}
+        prefill={prefill} />
     </div>
   );
 }
