@@ -233,6 +233,18 @@ def test_rug_must_suit_the_room(room, tmp_path, w, d, kept):
     assert any("rugs shorter than 140 cm" in n for n in res.notes)
 
 
+def test_ceiling_lights_are_left_out(room, tmp_path):
+    # a pendant's catalog height is its cord: stood on the floor it became a grey slab by the bed
+    write_catalog(tmp_path, [
+        row("p_3001", "lighting", 106, 10, 299, h=150, name="Fly Pendant 50 Watt - Clear | Gold"),
+        row("p_3002", "lighting", 100, 33, 899, h=130, name="Aljanoub 3-Light Glass Chandelier"),
+        row("p_3003", "lighting", 46, 46, 499, h=165, name="Miro Oliva Glass Floor Lamp"),
+    ])
+    res = match(room, "lighting")
+    assert ids(res) == ["p_3003"] and res.dropped.fits == 2
+    assert any("ceiling lights" in n for n in res.notes)
+
+
 def test_rug_share_grows_with_the_room(room, tmp_path):
     """160x230 (3.7 m²) suits a 16 m² bedroom but not a 48 m² majlis (under 10%)."""
     write_catalog(tmp_path, [row("p_0001", "rug", 160, 230, 299, h=1)])

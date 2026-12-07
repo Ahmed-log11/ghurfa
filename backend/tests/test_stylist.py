@@ -217,6 +217,15 @@ def test_runner_instead_of_a_room_rug_is_rejected(room, tmp_path):
     assert not check.ok and any("rug too small" in p for p in check.problems), check.problems
 
 
+def test_ceiling_light_is_rejected(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "lighting", 106, 10, 299, "modern_najdi", h=150,
+                             name="Fly Pendant 50 Watt - Clear | Gold")])
+    lamp = next(p["product_id"] for p in GOOD if get_catalog().get(p["product_id"]).category == "lighting")
+    pendant = [p for p in GOOD if p["product_id"] != lamp] + [{"product_id": "p_3001", "reason": "Soft light"}]
+    check = check_selection(room, picks(pendant))
+    assert not check.ok and any("ceiling light" in p for p in check.problems), check.problems
+
+
 def test_majlis_seats_must_cover_the_guests(room):
     r = majlis_room(room, guest_count=6)
     one = [{"product_id": "p_0004", "reason": "Linen comfort"}]

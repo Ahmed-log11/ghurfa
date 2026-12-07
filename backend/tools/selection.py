@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
 from backend.tools.catalog import Catalog, Product, get_catalog
 from backend.tools.matching import (
-    TONE_GAP, bed_min_width, catalog_embeddings, current_room, match, rug_too_small, score_set,
+    TONE_GAP, bed_min_width, catalog_embeddings, current_room, is_ceiling_light, match, rug_too_small, score_set,
     taste_score, to_item, tone_check, tone_distance,
 )
 from backend.tools.registry import ToolInputError, tool
@@ -180,6 +180,8 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: too big for this room")
         if p.category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             problems.append(f"{p.product_id}: rug too small for this room (a runner or mat)")
+        if is_ceiling_light(p):
+            problems.append(f"{p.product_id}: a ceiling light; pick a floor or table lamp")
         if p.category == "bed" and (mw := bed_min_width(room)) and min(p.width_cm, p.depth_cm) < mw:
             problems.append(f"{p.product_id}: bed too narrow for {room.intake.users} (needs {mw:g} cm or more)")
         if p.product_id in plan.owned:

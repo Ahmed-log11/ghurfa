@@ -179,6 +179,17 @@ def bed_min_width(room: Room) -> float | None:
     return max(widths) if widths else None
 
 
+# Ceiling lights hang from the ceiling, but the Solver, the 3D and the render stand every piece on the
+# floor, and their catalog height is the cord: a pendant became a 150 cm grey slab next to the bed.
+# Left out until hanging pieces are supported.
+CEILING_LIGHT_WORDS = ("pendant", "chandelier", "ceiling", "ثريا", "معلق")
+
+
+def is_ceiling_light(p: Product) -> bool:
+    name = p.name.lower()
+    return p.category == "lighting" and any(w in name for w in CEILING_LIGHT_WORDS)
+
+
 def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
     floor = room.room.width_cm * room.room.length_cm
     return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
@@ -347,6 +358,9 @@ def match(
     if category == "rug":
         notes.append(f"rugs shorter than {RUG_MIN_SIDE_CM} cm on a side or under "
                      f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor are left out (counted as fits)")
+    if category == "lighting":
+        notes.append("ceiling lights (pendants, chandeliers) are left out: only floor and table lamps "
+                     "(counted as fits)")
 
     excluded = set(exclude_ids)
     kept: list[Product] = []
@@ -356,6 +370,8 @@ def match(
         elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
         elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+            dropped["fits"] += 1
+        elif is_ceiling_light(p):
             dropped["fits"] += 1
         elif min_bed and min(p.width_cm, p.depth_cm) < min_bed:  # some rows store length as width
             dropped["fits"] += 1
