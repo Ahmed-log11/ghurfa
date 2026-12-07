@@ -9,7 +9,7 @@ Writes (Room state): renders
 Flow: pick the photo that shows the most placed items -> project the layout into it
 (backend/tools/render.py) -> paste the real product photos into their boxes -> the image
 model (fal.ai) makes it photoreal without changing the products -> check against the guide
-(Gemini) -> retry up to 3 times. Without FAL_KEY, or if the API fails, the pasted image is
+(Gemini) -> one retry, told which pieces were missing. Without FAL_KEY, or if the API fails, the pasted image is
 the render (always in the right place, verified=False).
 
 Keys (environment): FAL_KEY for the image model, GEMINI_API_KEY for the check (free tier).
@@ -35,7 +35,8 @@ from backend.tools import render as rt
 
 NODE = "render"
 LABEL = "Render"
-MAX_RETRIES = 3        # docs/API.md: the render check loop stops after 3 tries
+MAX_RETRIES = 2        # two tries: the second is told what the first one missed (each try costs one image call)
+SMALL_BOX = 0.004      # a piece covering less than 0.4% of the photo (a small lamp, a vase) does not fail the check
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -105,9 +106,23 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners)   # real products, right places
     result, verified, tries = None, False, 0
     if renderer is not None:
-        prompt = rt.render_prompt(boxes, rt.product_names())
-        refs = [rt.product_image(b.item.product_id) for b in boxes]
+        names = rt.product_names()
+        # pieces drawn from a real 3D model get no product photo: the studio photo's front angle made
+        # the image model turn them (a bed seen from the side came back facing the camera)
+        refs, photo_of = [], []
+        for b in boxes:
+            ref = None if rt.model_file(b.item.product_id) else rt.product_image(b.item.product_id)
+            if ref is not None:
+                refs.append(ref)
+            photo_of.append(len(refs) + 1 if ref is not None else None)
+        cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
+        facings = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
+        area = img.size[0] * img.size[1]
+        big = {n for n, b in enumerate(boxes, start=1)
+               if (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) >= SMALL_BOX * area}
+        missing: list[int] = []
         for tries in range(1, MAX_RETRIES + 1):
+            prompt = rt.render_prompt(boxes, names, img.size, missing, facings, photo_of)
             try:
                 candidate = renderer(pasted, guide, refs, prompt)
             except Exception:       # API down, quota, bad answer: try again, then fall back
@@ -116,9 +131,11 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
             if checker is None:     # nothing to check with: keep the first render, do not pay for more
                 break
             try:
-                passed, _ = checker(guide, candidate, boxes)
+                ok, found_missing = checker(guide, candidate, boxes)
+                missing = [n for n in found_missing if n in big]   # small pieces are hard to see: they never fail it
+                passed = ok or (bool(found_missing) and not missing)
             except Exception:       # checker down: keep the render, count it as not verified
-                passed = False
+                passed, missing = False, []
             if passed:
                 verified = True
                 break

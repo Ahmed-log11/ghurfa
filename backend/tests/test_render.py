@@ -161,17 +161,17 @@ def test_passes_first_try_and_writes_only_renders(room, folders):
 
 
 def test_retries_until_the_check_passes(room):
-    fake = FakeModels(pass_on=3)
+    fake = FakeModels(pass_on=2)
     out = render(initial_state(room), fake.models)
-    assert fake.calls == 3 and out["room"].renders[-1].verified
+    assert fake.calls == 2 and out["room"].renders[-1].verified
 
 
-def test_stops_after_three_tries(room):
+def test_stops_after_two_tries(room):
     fake = FakeModels(pass_on=0)
     out = render(initial_state(room), fake.models)
     assert fake.calls == MAX_RETRIES
     assert out["room"].renders[-1].verified is False
-    assert "3 tries" in out["events"][0].text
+    assert "2 tries" in out["events"][0].text
 
 
 def test_api_down_falls_back_to_the_composite(room):
@@ -372,3 +372,75 @@ def test_straight_on_photo_still_puts_the_wall_in_the_right_place():
     assert cam is not None
     back = _wall_corners(cam, room.room)
     assert max(abs(a - b) for p, q in zip(corners, back) for a, b in zip(p, q)) < 1
+
+
+def test_retry_is_told_what_was_missing(room):
+    prompts = []
+
+    def renderer(photo, guide, refs, prompt):
+        prompts.append(prompt)
+        return Image.new("RGB", photo.size, (10, 10, 10))
+
+    out = render(initial_state(room), (renderer, lambda guide, img, boxes: (False, [1])))
+    assert len(prompts) == 2
+    assert "missing or moved" not in prompts[0] and "missing or moved: 1 (" in prompts[1]
+    assert out["room"].renders[-1].verified is False
+
+
+def test_small_piece_missing_does_not_fail_the_check(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node, "SMALL_BOX", 2.0)          # every box counts as small
+    calls = []
+    out = render(initial_state(room), (lambda *a: calls.append(1) or Image.new("RGB", a[0].size),
+                                       lambda guide, img, boxes: (False, [1])))
+    assert len(calls) == 1 and out["room"].renders[-1].verified
+
+
+def test_prompt_says_where_each_piece_is():
+    from backend.tools.render import ItemBox, render_prompt
+    from backend.schemas.room import Item
+    item = Item(product_id="p_0001", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1, x_cm=100, y_cm=100, reason="x")
+    text = render_prompt([ItemBox(0, item, (0, 0, 100, 100), 300.0)], {}, size=(1000, 800))
+    assert "far left of the photo" in text and "all 1 pieces" in text
+
+
+def test_a_lamp_on_a_nightstand_is_drawn_at_the_nightstand_height():
+    from backend.schemas.room import Item, RoomInfo
+    from backend.tools.render import stand_heights
+    room_info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    stand = Item(product_id="p_0002", category="nightstand", w_cm=45, d_cm=36, h_cm=59, price_sar=1,
+                 x_cm=23, y_cm=67, rotation_deg=270, reason="x")
+    lamp = Item(product_id="p_0003", category="lighting", w_cm=14, d_cm=14, h_cm=23, price_sar=1,
+                x_cm=23, y_cm=67, rotation_deg=270, reason="x")
+    floor_lamp = Item(product_id="p_0004", category="lighting", w_cm=30, d_cm=30, h_cm=160, price_sar=1,
+                      x_cm=300, y_cm=20, rotation_deg=0, reason="x")
+    assert stand_heights(room_info, [stand, lamp, floor_lamp]) == [0.0, 59.0, 0.0]
+
+
+def test_facing_says_where_a_bed_headboard_is():
+    from backend.schemas.room import Item, RoomInfo
+    from backend.tools.render import camera, facing
+    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    cam = camera("north", info, (900, 690))
+    # rotation 90: the foot points west, so the headboard is on the east wall: the right of a north photo
+    side = Item(product_id="p_0006", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1,
+                x_cm=250, y_cm=200, rotation_deg=90, reason="x")
+    assert "headboard on the right" in facing(cam, side)
+    # rotation 0: the foot points south, towards the phone
+    front = side.model_copy(update={"x_cm": 175, "y_cm": 110, "rotation_deg": 0})
+    assert "faces the camera" in facing(cam, front)
+
+
+def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node.rt, "model_file", lambda pid: "x.glb")
+    monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)   # no real model to draw here
+    sent = []
+
+    def renderer(photo, guide, refs, prompt):
+        sent.append((refs, prompt))
+        return Image.new("RGB", photo.size, (10, 10, 10))
+
+    render(initial_state(room), (renderer, None))
+    refs, prompt = sent[0]
+    assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt

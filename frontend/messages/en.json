@@ -362,6 +362,7 @@
     "renderMake": "Make a realistic photo",
     "renderAgain": "Make a new photo",
     "renderMaking": "Making the photo… up to a minute",
+    "renderModels": "Preparing the 3D pieces first… may take a few minutes",
     "renderUnchecked": "Not every piece could be checked in this photo.",
     "noPieces": "No pieces yet. Go back to step 5 to run the design.",
     "swapAsk": "Swap the {piece} for another one",

@@ -381,6 +381,21 @@ export function confirmEdit(id: string, accept: boolean): Promise<ConfirmRespons
 /** GET /products/{id}/model: a .glb at the catalog size (metres, centred, on the floor). No sign-in. */
 export const productModelUrl = (productId: string) => `${API_URL}/products/${encodeURIComponent(productId)}/model`;
 
+// Screen 6 3D models (Basma)
+/** POST /products/{id}/model answer: kind "trellis" | "box" | null; upgrading = TRELLIS still running. */
+export type ModelStatus = {
+  product_id: string;
+  kind: 'trellis' | 'box' | null;
+  upgrading: boolean;
+  limit_reached: boolean;
+  message: string | null;
+};
+
+/** POST /products/{id}/model: starts the real TRELLIS model once (signed in). Safe to call again: it only reports. */
+export function startProductModel(productId: string, signal?: AbortSignal): Promise<ModelStatus> {
+  return api<ModelStatus>(`/products/${encodeURIComponent(productId)}/model`, { method: 'POST', signal });
+}
+
 // ---------- Screen 7 (Shaden): shopping (docs/API.md "Design": /rooms/{id}/shopping) ----------
 
 /** GET /rooms/{id}/shopping → the priced list grouped by store, with cheaper swaps near the budget. */

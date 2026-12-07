@@ -26,8 +26,9 @@ from typing import Optional
 
 from . import geometry as G
 from .geometry import EPS, WALLS
-from .design_rules import BED_FOOT_MIN_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM
-from .rules import (BODY_CM, MARGIN_CM, Ctx, Geo, all_pass, evaluate, hard_penalty, to_checks)
+from .design_rules import BED_FOOT_MIN_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM, SURFACE_CATS
+from .rules import (BODY_CM, MARGIN_CM, Ctx, Geo, all_pass, evaluate, hard_penalty, is_tabletop, surfaces_in_use,
+                    to_checks)
 
 WALL_CATS = frozenset({"bed", "wardrobe", "nightstand", "sofa", "desk", "tv_unit"})
 DROP_ORDER = ("decor", "lighting", "table", "desk_chair", "bench", "tv_unit", "desk",
@@ -615,6 +616,29 @@ def _lift(sub_geo: Geo, keep, n, ctx: Ctx) -> Geo:
     return Geo(ctx, poses, partial=True)
 
 
+def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
+    """Puts each table lamp / small decor piece on top of a surface: a nightstand first, then a desk,
+    TV unit or table, one piece per surface, in the middle of it and turned like it. Pieces the user
+    pinned stay where they are; a piece with no free surface stays on the floor where the search put it."""
+    poses = list(poses)
+    hosts = sorted((j for j, s in enumerate(ctx.items) if s.cat in SURFACE_CATS and poses[j] is not None),
+                   key=lambda j: SURFACE_CATS.index(ctx.items[j].cat))
+    used = {used_j for i, used_j in surfaces_in_use(ctx, poses).items() if i in fixed}
+    pieces = [i for i, s in enumerate(ctx.items) if is_tabletop(s) and i not in fixed]
+    pieces.sort(key=lambda i: ctx.items[i].cat != "lighting")          # lamps choose first
+    for i in pieces:
+        s = ctx.items[i]
+        for j in hosts:
+            host = ctx.items[j]
+            if j in used or max(s.w, s.d) > max(host.w, host.d) or min(s.w, s.d) > min(host.w, host.d):
+                continue
+            hx, hy, hrot = poses[j]
+            poses[i] = (hx, hy, hrot)
+            used.add(j)
+            break
+    return poses
+
+
 def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, restarts: int = 6,
           diagnose_failures: bool = True) -> dict:
     """Place every item. Returns {"room", "outcomes", "fit_requests", "time_s", "notes"}.
@@ -637,6 +661,7 @@ def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, r
         if r[0] < -EPS or r[1] < -EPS or r[2] > ctx.W + EPS or r[3] > ctx.L + EPS:
             poses[i] = None
             notes.append(f"{ctx.items[i].cat}[{i}] does not fit inside the room: left unplaced")
+    poses = place_on_surfaces(ctx, poses, fixed)   # table lamps and small decor go on the nightstands
     outcomes = evaluate(ctx, poses, measure=True)
     requests = []
     if not all_pass(outcomes) and diagnose_failures:

@@ -76,7 +76,8 @@ async def get_model(product_id: str) -> FileResponse:
     # this returns the file we have, or makes the free box (never calls TRELLIS)
     path, kind = await run_in_threadpool(p3d.model_for, row, False)
     return FileResponse(path, media_type="model/gltf-binary", filename=f"{product_id}.glb",
-                        headers={"X-Model-Kind": kind})
+                        # no-cache: the browser asks again each time, so a fixed or new model shows at once
+                        headers={"X-Model-Kind": kind, "Cache-Control": "no-cache"})
 
 
 @router.post("/model", response_model=ModelStatus,

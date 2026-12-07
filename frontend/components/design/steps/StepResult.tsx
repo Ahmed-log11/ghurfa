@@ -9,6 +9,8 @@ import { CATEGORY_COLORS, ITEMS, itemTotal, money, TOTAL } from '../state';
 import s from '../flow.module.css';
 // Screen 6 render tab (Basma)
 import RenderTab from './RenderTab';
+// Screen 6 3D models (Basma)
+import useProductModels from '../useProductModels';
 
 const RoomView3D = dynamic(() => import('../RoomView3D'), { ssr: false });
 
@@ -29,6 +31,11 @@ export default function StepResult(props: StepProps) {
   const room = st.backendRoom;
 
   const items = room?.items ?? [];
+  // Screen 6 3D models (Basma): real TRELLIS models for the placed pieces; the render waits for them
+  const models = useProductModels(room?.items, !!room);
+  // the wall the newest realistic photo faces (or the first photo's), so the 3D opens from the same side
+  const lastRender = room?.renders?.[room.renders.length - 1];
+  const viewFrom = room?.photos.find((p) => p.id === lastRender?.source_photo)?.wall ?? room?.photos[0]?.wall ?? null;
   const total = room ? room.budget?.total_sar ?? items.reduce((a, it) => a + it.price_sar, 0) : TOTAL;
 
   return (
@@ -43,13 +50,22 @@ export default function StepResult(props: StepProps) {
         <div className={s.viewer} role="tabpanel">
           {view === 0 && (
             <>
-              <RoomView3D wallHeight={st.dims[2]} prayer={false} room={room} />
-              <span className={s.viewerHint}>{t('drag')}</span>
+              {/* Screen 6 3D models (Basma): real rooms show the 3D once every piece is ready, all together */}
+              {room && !models.ready ? (
+                <div className={s.centerFill} style={{ padding: 24, textAlign: 'center' }}>
+                  <p className={s.small} style={{ fontSize: 15 }} role="status">{t('renderModels')}</p>
+                </div>
+              ) : (
+                <>
+                  <RoomView3D wallHeight={st.dims[2]} prayer={false} room={room} modelKinds={models.kinds} viewFrom={viewFrom} />
+                  <span className={s.viewerHint}>{t('drag')}</span>
+                </>
+              )}
             </>
           )}
           {/* Screen 6 render tab (Basma): real rooms show their own render; mock rooms keep the sample */}
           {view === 1 && (st.backendRoom
-            ? <RenderTab {...props} />
+            ? <RenderTab {...props} modelsReady={models.ready} />
             : <img src="/landing/rooms/bedroom.webp" alt={t('renderAlt')} className={s.photoImg} />)}
           {view === 2 && (
             <div className={s.centerFill}>
