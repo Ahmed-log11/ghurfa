@@ -224,20 +224,20 @@
     "colourNames": {
       "sand": "Sand",
       "mist": "Mist",
-      "cream": "Cream",
-      "ivory": "Ivory",
+      "cream": "Off-white",
+      "ivory": "Light beige",
       "greige": "Greige",
       "camel": "Camel",
       "gold": "Gold",
       "terracotta": "Terracotta",
-      "walnut": "Walnut",
+      "walnut": "Light brown",
       "sage": "Sage",
       "dustyBlue": "Dusty blue",
       "burgundy": "Burgundy",
       "slate": "Slate blue",
       "olive": "Olive",
       "espresso": "Espresso",
-      "charcoal": "Charcoal"
+      "charcoal": "Black"
     },
     "gameAgain": "Change colours",
     "pickColour": "Pick a colour you like",
@@ -248,7 +248,7 @@
     "agentLoading": "Putting together 3 palettes for your colour…",
     "agentLoadingSub": "Just a few seconds.",
     "agentTitle": "3 palettes that suit your colour. Pick one:",
-    "gameKeep": "Keep my saved colours",
+    "gameCancel": "Cancel",
     "styleTitle": "Which style do you like?",
     "styleCards": {
       "modern": "Modern",
