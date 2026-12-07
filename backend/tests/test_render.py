@@ -232,9 +232,16 @@ def test_fal_request_and_answer(monkeypatch):
 
 
 def test_without_an_api_key_it_makes_the_composite(room):
-    out = render(initial_state(room))           # no GEMINI_API_KEY in the test env
+    out = render(initial_state(room), (None, None))
     assert len(out["room"].renders) == len(room.renders) + 1
     assert "simple preview" in out["events"][0].text
+
+
+def test_the_design_graph_run_spends_nothing(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node, "default_models", lambda: (_ for _ in ()).throw(AssertionError("no image call")))
+    out = render(initial_state(room))                       # how the graph calls it: no models
+    assert out["room"].renders == room.renders and "Realistic photo tab" in out["events"][0].text
 
 
 def test_nothing_placed_changes_nothing(room):

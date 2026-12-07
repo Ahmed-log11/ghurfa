@@ -274,6 +274,12 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     else one photo, of the wall that shows the most furniture.
     """
     room = state["room"]
+    if models is None and not all_walls:
+        # the design graph's own run (after the solver, and after every edit): no image call and no new render.
+        # The realistic photos are made once per design by the Realistic photo tab (POST /render?all_walls=true,
+        # one call for every wall); a photo here as well was paid for twice and showed the old one-wall look.
+        return node_update(NODE, room, events=[step(NODE, LABEL, fit(
+            "The realistic photos of every wall are made on the Realistic photo tab."))])
     renderer, checker = models if models is not None else default_models()
 
     def done(text: str, **fields) -> dict:
