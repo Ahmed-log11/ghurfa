@@ -154,19 +154,33 @@ export function useProjectors(room: Room, on: boolean): { projectors: Projector[
 // nearer in the way), and how squarely (a surface seen edge-on stretches the photo, so it counts less).
 // The photos that see the point are blended by those weights; the rest of the room keeps its 3D look.
 
+// Only surfaces that face the projector count, here and when painting: a phone that stood just outside the
+// room (a doorway, up to 60 cm) has the wall behind it right in front of it, seen from its back, and that wall
+// would otherwise hide the whole room and get the whole photo shrunk onto it.
 const DEPTH_VERT = /* glsl */ `
 uniform mat4 uM;
 varying float vZ;
+varying vec3 vW;
+varying vec3 vN;
 void main() {
-  vec4 h = uM * modelMatrix * vec4(position, 1.0);
+  vec4 w = modelMatrix * vec4(position, 1.0);
+  vW = w.xyz;
+  vN = mat3(modelMatrix) * normal;
+  vec4 h = uM * w;
   float z = h.z;
   vZ = z;
   float n = ${NEAR_CM.toFixed(1)}, f = ${FAR_CM.toFixed(1)};
   gl_Position = vec4(2.0 * h.x - z, z - 2.0 * h.y, (f + n) / (f - n) * z - 2.0 * f * n / (f - n), z);
 }`;
 const DEPTH_FRAG = /* glsl */ `
+uniform vec3 uEye;
 varying float vZ;
-void main() { gl_FragColor = vec4(vZ / ${FAR_CM.toFixed(1)}, 0.0, 0.0, 1.0); }`;
+varying vec3 vW;
+varying vec3 vN;
+void main() {
+  if (dot(vN, uEye - vW) <= 0.0) discard;          // seen from its back: not in the way
+  gl_FragColor = vec4(vZ / ${FAR_CM.toFixed(1)}, 0.0, 0.0, 1.0);
+}`;
 
 const PARS = /* glsl */ `
 varying vec3 vPjWorld;
@@ -181,7 +195,8 @@ vec4 pjSample(sampler2D tex, sampler2D dep, mat4 M, vec3 eye) {
   if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
   float d = texture2D(dep, uv).r * ${FAR_CM.toFixed(1)};
   if (z > d + 4.0 + 0.015 * z) return vec4(0.0);
-  float facing = abs(dot(normalize(vPjNormal), normalize(eye - vPjWorld)));
+  float facing = dot(normalize(vPjNormal), normalize(eye - vPjWorld));
+  if (facing <= 0.0) return vec4(0.0);            // turned away from this photo's camera
   float edge = smoothstep(0.0, 0.05, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
   float w = pow(facing, 3.0) * edge + 1e-4 * edge;
   return vec4(texture2D(tex, uv).rgb * w, w);
@@ -234,7 +249,7 @@ function patch(mat: Material, u: Uniforms) {
 export function PhotoProjection({ target, projectors }: { target: RefObject<Group | null>; projectors: Projector[] }) {
   const u = useMemo(sharedUniforms, []);
   const depth = useMemo(() => new ShaderMaterial({ vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: DoubleSide,
-    uniforms: { uM: { value: new Matrix4() } } }), []);
+    uniforms: { uM: { value: new Matrix4() }, uEye: { value: new Vector3() } } }), []);
   const targets = useMemo(() => Array.from({ length: MAX }, () => new WebGLRenderTarget(DEPTH_PX, DEPTH_PX, { type: HalfFloatType })), []);
   const dummy = useMemo(() => new PerspectiveCamera(), []);
   const white = useMemo(() => new Color(1, 1, 1), []);
@@ -275,6 +290,7 @@ export function PhotoProjection({ target, projectors }: { target: RefObject<Grou
     gl.setClearColor(white, 1);
     projectors.slice(0, MAX).forEach((p, i) => {
       (depth.uniforms.uM.value as Matrix4).copy(p.M);
+      (depth.uniforms.uEye.value as Vector3).copy(p.eye);
       gl.setRenderTarget(targets[i]);
       gl.clear();
       gl.render(scene, dummy);

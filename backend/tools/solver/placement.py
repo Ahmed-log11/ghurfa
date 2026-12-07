@@ -691,6 +691,37 @@ def centre_beds_again(ctx: Ctx, poses: list, fixed: dict, seed: int, iters: int,
     return poses
 
 
+def rug_under_beds(ctx: Ctx, poses: list, fixed: dict) -> list:
+    """Each bed gets a rug (not pinned by the user) exactly in its middle: the rug's long side across the
+    bed, covering the bed from a third below the headboard and reaching past its foot, so it shows evenly
+    on both sides and at the foot (guidelines.rug_under_anchor). Kept only if every hard rule still passes
+    (or the layout was failing anyway and gets no worse); else the rug stays where the search put it."""
+    poses = list(poses)
+    rugs = [i for i, s in enumerate(ctx.items) if s.cat == "rug" and poses[i] is not None and i not in fixed]
+    beds = [i for i, s in enumerate(ctx.items) if s.cat == "bed" and poses[i] is not None]
+    for b, r in zip(beds, rugs):
+        bed, rug = ctx.items[b], ctx.items[r]
+        bx, by, brot = poses[b]
+        long_across = rug.w >= rug.d                       # the rug's long side lies across the bed
+        rot = (brot + (0 if long_across else 90)) % 360
+        along_bed = rug.d if long_across else rug.w        # the rug's size along the bed
+        ly = -bed.d / 2 + bed.d / 3 + along_bed / 2         # bed frame: headboard at -d/2, foot at +d/2
+        rad = math.radians(brot)
+        x, y = bx - ly * math.sin(rad), by + ly * math.cos(rad)
+        # inside the room (a big rug may stop at the wall instead of passing the foot)
+        hw, hd = (rug.w / 2, rug.d / 2) if rot % 180 == 0 else (rug.d / 2, rug.w / 2)
+        x = min(max(x, hw), ctx.W - hw)
+        y = min(max(y, hd), ctx.L - hd)
+        before = evaluate(ctx, poses, soft=False)
+        trial = list(poses)
+        trial[r] = (x, y, rot)
+        after = evaluate(ctx, trial, soft=False)
+        if all_pass(after) or (not all_pass(before)
+                               and sum(o.penalty for o in after) <= sum(o.penalty for o in before)):
+            poses = trial
+    return poses
+
+
 def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
     """Puts each table lamp / small decor piece on top of a surface: a nightstand first, then a desk,
     TV unit or table, one piece per surface, in the middle of it and turned like it. Pieces the user
@@ -738,6 +769,7 @@ def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, r
             notes.append(f"{ctx.items[i].cat}[{i}] does not fit inside the room: left unplaced")
     poses = centre_beds(ctx, poses, fixed)         # the bed in the middle of its wall, its nightstands with it
     poses = centre_beds_again(ctx, poses, fixed, seed, iters, restarts)   # something in the way: re-place the rest
+    poses = rug_under_beds(ctx, poses, fixed)      # the rug in the middle of the bed, past its foot
     poses = place_on_surfaces(ctx, poses, fixed)   # table lamps and small decor go on the nightstands
     outcomes = evaluate(ctx, poses, measure=True)
     requests = []

@@ -5,6 +5,7 @@ Owner: Person 4 (Space)
 Purpose: Tests for solver, run on data/rooms/sample_room.json and the mock products.
 """
 
+import math
 import copy
 
 import pytest
@@ -182,3 +183,23 @@ def test_a_big_table_lamp_goes_on_a_nightstand():
     items = out["room"]["items"]
     stands = [(it["x_cm"], it["y_cm"]) for it in items if it["category"] == "nightstand"]
     assert (items[3]["x_cm"], items[3]["y_cm"]) in stands
+
+
+def test_the_rug_lies_in_the_middle_of_the_bed_past_its_foot():
+    from backend.tools.solver.placement import solve
+    items = [
+        {"category": "bed", "product_id": "p_0006", "w_cm": 180, "d_cm": 210, "h_cm": 110},
+        {"category": "rug", "product_id": "p_0009", "w_cm": 160, "d_cm": 235, "h_cm": 2},
+    ]
+    room = {"room": {"type": "bedroom", "width_cm": 350, "length_cm": 450, "height_cm": 280},
+            "items": items, "openings": []}
+    bed, rug = solve(room, seed=0, iters=600, restarts=1)["room"]["items"]
+    rad = math.radians(bed["rotation_deg"])
+    along = (math.sin(-rad), math.cos(rad))                 # the bed's own axis, head to foot (seen from above)
+    across = (math.cos(rad), math.sin(rad))
+    dx, dy = rug["x_cm"] - bed["x_cm"], rug["y_cm"] - bed["y_cm"]
+    assert abs(dx * across[0] + dy * across[1]) < 1           # on the bed's middle line
+    rug_along = rug["w_cm"] if (rug["rotation_deg"] - bed["rotation_deg"]) % 180 else rug["d_cm"]
+    foot = bed["d_cm"] / 2
+    reach = dx * along[0] + dy * along[1] + rug_along / 2
+    assert reach >= foot - 1                                  # it reaches the foot of the bed (or past it)

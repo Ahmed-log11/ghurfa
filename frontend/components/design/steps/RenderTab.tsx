@@ -24,6 +24,7 @@ import { errorText, getRoom, makeRender, renderImageUrl } from '@/lib/api';
 import type { StepProps } from '../DesignFlow';
 import type { Item, Render, Room, Wall } from '@/lib/room';
 import s from '../flow.module.css';
+import ProductSpots from './ProductSpots';
 
 /** Turning right (clockwise, seen from above) goes north → east → south → west. */
 const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
@@ -153,6 +154,9 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
           <p className={s.small} style={{ fontSize: 15 }}>{busy ? t('renderMaking') : waiting ? t('renderModels') : t('renderNone')}</p>
         </div>
       )}
+
+      {/* a dot on each piece of the photo we face: its name and a link to the store */}
+      {current && srcs[current.render.id] && <ProductSpots room={room} renderId={current.render.id} />}
 
       {/* turning: physical left / right (not start / end), so the arrows point the way the view turns;
           SVG chevrons, since the ‹ › characters are mirrored in RTL */}
