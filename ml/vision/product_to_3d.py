@@ -150,12 +150,20 @@ def scale_to_catalog(raw_path: Path, out_path: Path, w_cm: float, d_cm: float, h
 
 # --- Part 4: fallback, a box at the real size with the product photo on the front ---
 
-def fallback_box(image_path: Path, out_path: Path, w_cm: float, d_cm: float, h_cm: float) -> Path:
-    """A simple stand-in: right size, photo on the front, the photo's average colour on the other sides."""
+# A box with no photo (the store refused it) gets a plain colour per kind, like the 3D tab's boxes
+PLAIN_COLOURS = {"bed": (184, 146, 110), "wardrobe": (230, 222, 204), "nightstand": (140, 107, 78),
+                 "rug": (146, 160, 112), "lighting": (70, 58, 50), "decor": (160, 176, 128),
+                 "sofa": (150, 130, 110), "table": (140, 107, 78), "desk_chair": (120, 100, 85)}
+
+
+def fallback_box(image_path: Path | None, out_path: Path, w_cm: float, d_cm: float, h_cm: float,
+                 colour: tuple[int, int, int] = (180, 170, 155)) -> Path:
+    """A simple stand-in: right size, photo on the front, the photo's average colour on the other sides.
+    image_path None: no photo could be had, so the whole box is `colour`. Size and place stay exact."""
     w, d, h = w_cm / 100, d_cm / 100, h_cm / 100            # metres
 
     #this builds one texture: the product photo on the left, a strip of its average colour on the right
-    photo = Image.open(image_path).convert("RGB")
+    photo = Image.open(image_path).convert("RGB") if image_path else Image.new("RGB", (512, 512), colour)
     # this crops away the white background around the product, so the product fills the front
     not_white = Image.eval(photo.convert("L"), lambda v: 255 if v < 235 else 0)
     box = not_white.getbbox()
@@ -289,12 +297,23 @@ def as_data_uri(path: Path) -> str:
 
 # --- Part 6: one function that always gives a 3D file for a product ---
 
+# Stores refuse downloads that do not look like a browser: the server has no product photos of its own
+# (data/catalog/images is not in git), so it downloads them like one.
+BROWSER_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                 "(KHTML, like Gecko) Chrome/131.0 Safari/537.36",
+                   "Accept": "image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8"}
+
+
 def product_photo(row: dict) -> Path:
-    """The product's main photo on disk; downloaded from the store if we don't have it yet."""
+    """The product's main photo on disk; downloaded from the store if we don't have it yet.
+    Raises if the store sends no image (blocked, moved), so nothing broken is saved."""
     local = CATALOG_DIR / "images" / row["image_file"]
     if not local.exists():
+        r = httpx.get(row["image_url"], timeout=60, headers=BROWSER_HEADERS, follow_redirects=True)
+        r.raise_for_status()
+        Image.open(io.BytesIO(r.content)).verify()        # a real picture, not an error page
         local.parent.mkdir(parents=True, exist_ok=True)
-        local.write_bytes(httpx.get(row["image_url"], timeout=60).content)
+        local.write_bytes(r.content)
     return local
 
 
@@ -337,7 +356,11 @@ def make_box(row: dict, trellis_tried: bool = False) -> Path:
     w, d, h = float(row["width_cm"]), float(row["depth_cm"]), float(row["height_cm"])
     final = MODELS_DIR / f"{pid}.glb"
     photos = chosen_photos(pid)
-    fallback_box(photos["box"] if photos else product_photo(row), final, w, d, h)
+    try:
+        photo = photos["box"] if photos else product_photo(row)
+    except Exception:                       # the store refused the photo: a plain box, same size and place
+        photo = None
+    fallback_box(photo, final, w, d, h, PLAIN_COLOURS.get(row.get("category", ""), (180, 170, 155)))
     (MODELS_DIR / f"{pid}.box").write_text("tried" if trellis_tried else "")
     return final
 

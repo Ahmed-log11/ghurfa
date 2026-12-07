@@ -299,3 +299,17 @@ def test_no_trellis_mode_makes_no_model_but_keeps_the_render(monkeypatch):
     assert not p3d.worth_trying_trellis("p_2008")
     assert p3d.model_for(p3d.load_catalog()["p_2008"])[1] == "box"
     assert node.default_models()[0] is not None                     # fal still makes the realistic photo
+
+
+def test_a_box_is_made_even_when_the_store_refuses_the_photo(monkeypatch):
+    import shutil
+    shutil.rmtree(p3d.CATALOG_DIR / "images", ignore_errors=True)        # no photos on this machine (the server)
+    monkeypatch.setattr(p3d, "chosen_photos", lambda pid: None)
+
+    def refused(*a, **k):
+        raise p3d.httpx.HTTPStatusError("403", request=None, response=None)
+    monkeypatch.setattr(p3d.httpx, "get", refused)
+    path, kind = p3d.model_for(p3d.load_catalog()["p_2008"], use_trellis=False)
+    assert kind == "box" and path.exists()
+    size = trimesh.load(path, force="scene").extents * 100
+    assert [round(v) for v in size] == [64, 66, 43]                  # W x H x D: the catalog size, exact

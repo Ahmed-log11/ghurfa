@@ -186,6 +186,15 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: the user already owns it")
         if not numbers_ok(pk.reason, p):
             problems.append(f"{p.product_id}: reason has a number that is not this product's catalog value")
+        # Test mode (GHURFA_NO_TRELLIS / GHURFA_NO_SPEND, Basma): a product with no 3D model is refused when
+        # one of the same kind with a model fits (match() then offers only those), so no new model is paid for.
+        from ml.vision.product_to_3d import modelled_ids, no_trellis   # here: selection stays light to import
+        if no_trellis() and p.product_id not in modelled_ids():
+            ready = [c.product_id for c in match(room, p.category, limit=5, catalog=catalog).candidates
+                     if c.product_id in modelled_ids()]
+            if ready:
+                problems.append(f"{p.product_id}: test mode, pick a {p.category} that has a 3D model: "
+                                + ", ".join(ready))
 
     counts = Counter(p.category for p in known)
     for need in plan.needs:
