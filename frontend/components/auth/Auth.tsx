@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { useLang } from '@/components/app/useLang';
 import { api, ApiError, setToken, type AuthResponse } from '@/lib/api';
@@ -15,6 +15,30 @@ function nextPath(): string {
   return next && next.startsWith('/') && !next.startsWith('//') ? next : '/profile';
 }
 
+// ---------- Google sign-in (Google Identity Services, POST /auth/google) ----------
+
+/** Empty = no Google button (the backend answers google_disabled anyway). */
+const GOOGLE_CLIENT_ID = process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID ?? '';
+
+let gsiScript: Promise<void> | null = null;
+/** Load https://accounts.google.com/gsi/client once per page. */
+function loadGsi(): Promise<void> {
+  gsiScript ??= new Promise<void>((resolve, reject) => {
+    if (window.google?.accounts?.id) return resolve();
+    const el = document.createElement('script');
+    el.src = 'https://accounts.google.com/gsi/client';
+    el.async = true;
+    el.onload = () => resolve();
+    el.onerror = () => { gsiScript = null; reject(new Error('Google sign-in script failed to load')); };
+    document.head.appendChild(el);
+  });
+  return gsiScript;
+}
+
+// initialize() is called once; its callback forwards to the mounted Auth's handler.
+let gsiReady = false;
+let onGoogleCredential: ((credential: string) => void) | null = null;
+
 export default function Auth() {
   const { lang, dir, toggle } = useLang();
   const t = useTranslations('auth');
@@ -24,6 +48,8 @@ export default function Auth() {
   // A message key (form check) or an API error; both re-render in the current language.
   const [error, setError] = useState<FormError | ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const googleRef = useRef<HTMLDivElement>(null);
+  const [googleOff, setGoogleOff] = useState(!GOOGLE_CLIENT_ID);
 
   useEffect(() => {
     if (new URLSearchParams(window.location.search).get('mode') === 'up') setMode('up');
@@ -47,10 +73,60 @@ export default function Auth() {
       setToken(res.token);
       window.location.assign(nextPath());
     } catch (err) {
-      setError(err instanceof ApiError ? err : new ApiError(0, 'unknown', String(err)));
-      setBusy(false);
+      fail(err);
     }
   };
+
+  const fail = (err: unknown) => {
+    setError(err instanceof ApiError ? err : new ApiError(0, 'unknown', String(err)));
+    setBusy(false);
+  };
+
+  // Same ending as the email flow: save the token, then go on.
+  const google = async (credential: string) => {
+    if (busy) return;
+    setError(null);
+    setBusy(true);
+    try {
+      const res = await api<AuthResponse>('/auth/google', { method: 'POST', body: { credential } });
+      setToken(res.token);
+      window.location.assign(nextPath());
+    } catch (err) {
+      fail(err);
+    }
+  };
+
+  useEffect(() => {
+    onGoogleCredential = google;
+    return () => { onGoogleCredential = null; };
+  });
+
+  // (Re)draw the button for the current language and mode.
+  useEffect(() => {
+    if (googleOff) return;
+    let live = true;
+    loadGsi()
+      .then(() => {
+        const el = googleRef.current;
+        const id = window.google?.accounts?.id;
+        if (!live || !el || !id) return;
+        if (!gsiReady) {
+          id.initialize({ client_id: GOOGLE_CLIENT_ID, callback: (r) => onGoogleCredential?.(r.credential) });
+          gsiReady = true;
+        }
+        el.replaceChildren();
+        id.renderButton(el, {
+          theme: 'filled_black',
+          shape: 'pill',
+          size: 'large',
+          text: mode === 'up' ? 'signup_with' : 'signin_with',
+          locale: lang,
+          width: Math.min(400, el.clientWidth || 400),
+        });
+      })
+      .catch(() => { if (live) setGoogleOff(true); }); // blocked or offline: email only
+    return () => { live = false; };
+  }, [lang, mode, googleOff]);
 
   const switchMode = (m: 'in' | 'up') => { setMode(m); setError(null); };
 
@@ -87,16 +163,20 @@ export default function Auth() {
             )}
             <label className={s.field}>{t('email')}<input name="email" type="email" dir="ltr" className={s.input} autoComplete="email" /></label>
             <label className={s.field}>
-              <span className={s.fieldTop}>
-                {t('password')}
-                {mode === 'in' && <a href="#" className={s.small} onClick={(e) => e.preventDefault()}>{t('forgot')}</a>}
-              </span>
+              {t('password')}
               <input name="password" type="password" dir="ltr" className={s.input} autoComplete={mode === 'in' ? 'current-password' : 'new-password'} />
               {mode === 'up' && <span className={s.small}>{t('pwHint')}</span>}
             </label>
             {error && <p className={s.error} role="alert">{typeof error === 'string' ? t(error) : errors(error.code)}</p>}
             <button type="submit" className={s.submit} disabled={busy}>{mode === 'in' ? t('submitIn') : t('submitUp')}</button>
           </form>
+
+          {!googleOff && (
+            <>
+              <div className={s.or} role="separator"><span>{t('or')}</span></div>
+              <div ref={googleRef} className={s.google} />
+            </>
+          )}
 
           <p className={s.switch}>
             {mode === 'in' ? t('switchIn') : t('switchUp')}{' '}

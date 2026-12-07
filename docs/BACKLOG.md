@@ -84,12 +84,6 @@ exhibition can't spend the credit.
 
 ## P2: if there is time (otherwise future work)
 
-### 14. Sign in with Google [Ahmed]
-Not built. Needs a Google Cloud project, a consent screen, a client ID and secret, redirect URLs that
-match the live Vercel and Railway domains, a backend route and a button. A wrong redirect breaks
-sign-in for everyone, so do it only after the demo is safe. Email sign-in works today.
-Recommended: future-work slide.
-
 ### 15. Guardrails report [Ahmed]
 A set of hard cases (invented price, text hidden in an image, impossible size, off-topic question)
 with the pass rate. Good slide material. Include the test with an inspiration image that has
@@ -116,5 +110,16 @@ loses them and matching runs without the user's images. Fix: store them in Postg
 
 ### 19. Future work (slide, not code)
 Local model for privacy; several options per item, not only cheaper swaps; TRELLIS on our own GPUs;
-model comparison on our own cases (`ml/eval/compare_llms.py`, a shared `get_llm()`); Google sign-in;
-object storage (R2) for photos, renders and models.
+model comparison on our own cases (`ml/eval/compare_llms.py`, a shared `get_llm()`);
+object storage (R2) for photos, renders and models; password reset by email (needs an email
+service, a reset-token table and a reset page); the link was removed from /auth.
+
+---
+
+## Done
+
+### 14. Sign in with Google [Ahmed] ✅
+Google Identity Services button on /signin (sign-in and sign-up), `POST /auth/google` checks the ID
+token with google-auth and finds or creates the user by email (docs/API.md). Off unless
+`GOOGLE_CLIENT_ID` and `NEXT_PUBLIC_GOOGLE_CLIENT_ID` are set; works only on the origins listed in
+the Google console, not on Vercel previews (docs/DEPLOY.md). Tests: `backend/tests/test_auth_google.py`.

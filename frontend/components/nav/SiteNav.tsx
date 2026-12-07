@@ -125,7 +125,8 @@ export default function SiteNav({ lang, onLang, onStart, signedIn = false, activ
             <>
               <button type="button" className={s.lang} onClick={onLang}>{t('lang')}</button>
               <a href={ROUTES.signIn} className={s.signIn}>{t('signIn')}</a>
-              <button type="button" className={s.cta} onClick={onStart}>{t('cta')}</button>
+              {/* ctaGuest: on phone this one hides and the sign-in link shows instead (nav.module.css) */}
+              <button type="button" className={`${s.cta} ${s.ctaGuest}`} onClick={onStart}>{t('cta')}</button>
             </>
           )}
           <button type="button" className={s.burger} aria-label={t('menu')} aria-expanded={open} onClick={() => setOpen(true)}>

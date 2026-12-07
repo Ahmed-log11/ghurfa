@@ -113,12 +113,20 @@ the browser.
 | `HF_HOME` | Set in the Dockerfile | `/app/.cache/huggingface` | transformers |
 | `FRONTEND_ORIGINS` | **Yes** | Comma-separated origins allowed by CORS, e.g. `https://ghurfa.vercel.app` (default `http://localhost:3000`) | `backend/app/main.py` |
 | `FRONTEND_ORIGIN_REGEX` | No | Extra origins as a regex, e.g. Vercel previews: `^https://ghurfa-.*\.vercel\.app$` (unset = none) | `backend/app/main.py` |
+| `GOOGLE_CLIENT_ID` | No | Google OAuth client ID (Web application). Unset = `POST /auth/google` answers `503 google_disabled` | `backend/app/routes/auth.py` |
 
 ### Frontend (Vercel → Project → Settings → Environment Variables)
 
 | Variable | Required | Value |
 | --- | --- | --- |
 | `NEXT_PUBLIC_API_URL` | **Yes** | Backend URL **including `/api`**, no trailing slash, e.g. `https://ghurfa-api.up.railway.app/api`. Read by `frontend/lib/api.ts` (default `http://localhost:8000/api`) |
+| `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | No | The same client ID as `GOOGLE_CLIENT_ID`. Unset = no Google button on `/signin`. Read at build time: redeploy after changing it | `frontend/components/auth/Auth.tsx` |
+
+**Google sign-in origins.** Google only shows a working button on the exact origins listed under
+"Authorized JavaScript origins" for the client ID (Google Cloud Console → APIs & Services →
+Credentials). Add `http://localhost:3000` and the Vercel production URL (e.g.
+`https://ghurfa.vercel.app`). Vercel preview URLs change on every deploy and are not listed, so the
+Google button will not work there; email sign-in still does.
 
 ### Local only (docker compose)
 

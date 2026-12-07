@@ -119,6 +119,13 @@
   .bar { grid-template-columns: 1fr auto; height: 68px; }
   .links, .signIn, .lang { display: none; }
   .sheetActions .signIn, .sheetActions .lang { display: inline-flex; }
+  /* Signed out, phone: "Sign in" in the bar (with the .cta look) instead of "Design my room" */
+  .ctaGuest { display: none; }
+  .actions .signIn {
+    display: inline-flex; align-items: center; min-height: 44px; padding: 11px 20px; border-radius: 999px;
+    background: var(--accent); color: var(--on-accent); font-weight: 600; white-space: nowrap; transition: background 0.2s;
+  }
+  .actions .signIn:hover { background: #E4EAD3; color: var(--on-accent); }
   .burger { display: inline-flex; }
   .avatarWrap { display: none; }
 }

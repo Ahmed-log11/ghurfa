@@ -390,13 +390,13 @@
     "name": "Name",
     "email": "Email",
     "password": "Password",
-    "forgot": "Forgot password?",
     "submitIn": "Sign in",
     "submitUp": "Create account",
     "pwHint": "At least 8 characters.",
     "errEmail": "Enter a valid email.",
     "errPw": "Password must be at least 8 characters.",
     "errName": "Enter your name.",
+    "or": "or",
     "switchIn": "No account yet?",
     "switchUp": "Already have an account?",
     "quote": "From a tape measure to a finished room, with real pieces from Saudi stores.",
@@ -451,6 +451,8 @@
     "unauthorized": "Your session has ended. Sign in again.",
     "invalid_credentials": "Wrong email or password.",
     "email_taken": "An account with this email already exists. Sign in instead.",
+    "invalid_google_token": "We could not verify your Google account. Try again.",
+    "google_disabled": "Google sign-in is not available right now.",
     "network": "Could not reach the server. Check your connection and try again.",
     "unknown": "Something went wrong. Try again."
   }

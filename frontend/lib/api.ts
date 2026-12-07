@@ -64,6 +64,8 @@ export type ErrorCode =
   | 'unauthorized'
   | 'invalid_credentials'
   | 'email_taken'
+  | 'invalid_google_token'
+  | 'google_disabled'
   // client side only: no answer from the API, or an answer not in the API's error format
   | 'network'
   | 'unknown';
@@ -80,6 +82,8 @@ const MESSAGES: Record<ErrorCode, { ar: string; en: string }> = {
   unauthorized: { ar: 'انتهت الجلسة، سجّل دخول من جديد.', en: 'Your session has ended. Sign in again.' },
   invalid_credentials: { ar: 'الإيميل أو كلمة المرور غير صحيحة.', en: 'Wrong email or password.' },
   email_taken: { ar: 'فيه حساب بهذا الإيميل. سجّل دخول بدال.', en: 'An account with this email already exists. Sign in instead.' },
+  invalid_google_token: { ar: 'تعذّر التحقق من حساب Google. حاول مرة أخرى.', en: 'We could not verify your Google account. Try again.' },
+  google_disabled: { ar: 'تسجيل الدخول عبر Google غير متاح حاليًا.', en: 'Google sign-in is not available right now.' },
   network: { ar: 'ما قدرنا نوصل للخادم. تأكد من الاتصال وجرّب مرة ثانية.', en: 'Could not reach the server. Check your connection and try again.' },
   unknown: { ar: 'صار خطأ. جرّب مرة ثانية.', en: 'Something went wrong. Try again.' },
 };
