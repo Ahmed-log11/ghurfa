@@ -166,6 +166,192 @@
 .inspItem { position: relative; height: 128px; border-radius: 14px; overflow: hidden; }
 .tag { font-size: 13px; padding: 7px 12px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); }
 
+/* Step 4 · taste layout (Ahmed's area). Arabic sizes use :lang(ar), which follows the page's own lang. */
+
+.tasteRoot { container-type: inline-size; }
+
+/* ── Layout: the three parts on the start side, the taste card on the end side ── */
+.tasteLayout {
+  display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(260px, 1fr); grid-template-areas: 'main side';
+  gap: 32px; align-items: start;
+}
+.tasteMain { grid-area: main; min-width: 0; display: flex; flex-direction: column; }
+.tasteSide { grid-area: side; min-width: 0; position: sticky; top: 20px; display: flex; flex-direction: column; gap: 16px; }
+
+/* ── A part of the step: a node on a thread 1 → 2 → 3 ── */
+.tasteSection { position: relative; display: grid; grid-template-columns: 40px minmax(0, 1fr); gap: 16px; padding-bottom: 34px; }
+.tasteSection:last-of-type { padding-bottom: 8px; }
+.tasteSection::before {
+  content: ''; position: absolute; inset-inline-start: 19px; top: 46px; bottom: 6px; width: 2px; border-radius: 1px; background: var(--line);
+}
+.tasteSection[data-state='done']::before { background: var(--secondary); }
+.tasteSection:last-of-type::before { display: none; }
+.tasteNode {
+  position: relative; z-index: 1; width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center;
+  border: 1px solid var(--line); background: var(--bg); color: var(--muted); font-family: var(--font-display); font-size: 19px;
+}
+.tasteSection[data-state='active'] .tasteNode { background: var(--twist); border-color: var(--twist); color: var(--on-accent); }
+.tasteSection[data-state='done'] .tasteNode { background: var(--secondary); border-color: var(--secondary); color: var(--on-accent); font-family: var(--font-body); font-size: 16px; font-weight: 600; }
+.tasteSecBody { min-width: 0; display: flex; flex-direction: column; gap: 16px; padding-top: 3px; }
+.tasteSecHead { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.tasteSecText { flex: 1 1 240px; display: flex; flex-direction: column; gap: 4px; }
+.tasteSecTitle { margin: 0; font-family: var(--font-display); font-weight: 400; font-size: 27px; line-height: 1.15; }
+.tasteSecTitle:lang(ar) { font-family: var(--font-ar-display); font-weight: 700; font-size: 25px; line-height: 1.35; }
+.tasteSecSub { margin: 0; max-width: 60ch; font-size: 14px; line-height: 1.6; color: var(--muted); }
+.tasteSecSub:lang(ar) { font-size: 15px; line-height: 1.75; }
+.tasteSection[data-state='locked'] .tasteSecTitle { color: var(--muted); }
+.tasteSecTag {
+  font-size: 12px; color: var(--muted); padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.tasteSecTag:lang(ar) { font-size: 13px; }
+
+.tasteTextBtn {
+  font: inherit; font-size: 14px; background: transparent; border: 1px solid var(--line); color: var(--text);
+  border-radius: 999px; padding: 8px 16px; min-height: 40px; cursor: pointer; white-space: nowrap;
+}
+.tasteTextBtn:hover { border-color: var(--secondary); }
+.tasteTextBtn:disabled { opacity: 0.5; cursor: default; }
+
+.tastePrompt { margin: 0; display: flex; align-items: center; gap: 10px; font-size: 15px; color: var(--text); }
+.tastePrompt:lang(ar) { font-size: 16px; }
+.tasteHint { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--muted); }
+.tasteHint:lang(ar) { font-size: 13.5px; }
+.tasteStack, .tasteBands { display: flex; flex-direction: column; gap: 14px; }
+.tasteRow { display: flex; flex-wrap: wrap; gap: 10px; }
+
+/* 1. the colour box: a row each for light, mid and dark */
+.tasteBands { gap: 18px; }
+.tasteBand { min-width: 0; }
+.tastePaints { display: grid; grid-template-columns: repeat(auto-fill, minmax(66px, 1fr)); gap: 10px; }
+.tastePaint {
+  font: inherit; color: var(--muted); background: transparent; border: 0; padding: 0; text-align: center;
+  display: flex; flex-direction: column; align-items: stretch; gap: 7px; cursor: pointer;
+}
+.tastePaint:focus-visible { outline: none; }
+.tastePaint:hover, .tastePaint:focus-visible { color: var(--text); }
+.tastePaintChip {
+  display: block; height: 56px; border-radius: 12px; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.tastePaint:hover .tastePaintChip, .tastePaint:focus-visible .tastePaintChip {
+  transform: scale(1.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1), 0 0 0 2px var(--bg), 0 0 0 4px var(--twist);
+}
+.tastePaintName { font-size: 12px; line-height: 1.3; }
+.tastePaintName:lang(ar) { font-size: 13px; }
+
+/* 2. the shades: the one under the pointer widens */
+.tasteShades { display: flex; height: 128px; border-radius: 16px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.tasteShade { flex: 1 1 0; border: 0; padding: 0; position: relative; cursor: pointer; transition: flex-grow 0.28s ease; }
+.tasteShade:hover, .tasteShade:focus-visible { flex-grow: 1.8; }
+.tasteShade:focus-visible { outline: 3px solid currentColor; outline-offset: -7px; }
+.tasteShadeMark { position: absolute; bottom: 14px; inset-inline-start: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
+.tasteShadeGhost, .tasteCardGhost {
+  border-radius: 16px; border: 1px solid var(--line);
+  background: linear-gradient(100deg, var(--surface) 30%, var(--line) 50%, var(--surface) 70%); background-size: 220% 100%;
+  animation: shimmer 1.3s linear infinite;
+}
+.tasteShadeGhost { height: 128px; }
+.tasteCardGhost { height: 120px; }
+.tasteOrb { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--twist); animation: pulse 1.2s ease-in-out infinite; }
+
+/* ── The agent's palettes: colours only ── */
+.tasteCards { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+.tastePlate {
+  display: flex; height: 120px; padding: 0; border: 0; border-radius: 16px; overflow: hidden; cursor: pointer;
+  box-shadow: 0 0 0 1px var(--line); transition: box-shadow 0.18s;
+}
+.tastePlate > span { flex: 1; }
+.tastePlate:hover, .tastePlate:focus-visible { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--secondary); outline: none; }
+.tastePlate[aria-pressed='true'] { box-shadow: 0 0 0 2px var(--bg), 0 0 0 4px var(--twist); }
+.tastePlate[aria-busy='true'] { animation: pulse 1.2s ease-in-out infinite; }
+.tastePlate:disabled { cursor: default; }
+
+/* the palette once chosen */
+.tasteSaved { display: flex; height: 56px; max-width: 440px; border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px var(--line); }
+.tasteSaved > span { flex: 1; }
+
+/* ── Inspiration board ── */
+.tasteBoard {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; border-radius: 16px;
+  transition: background 0.15s, box-shadow 0.15s;
+}
+.tasteBoard[data-drag] { background: rgba(201, 164, 92, 0.07); box-shadow: 0 0 0 2px var(--twist); }
+.tasteDrop {
+  font: inherit; color: var(--muted); background: transparent; border: 1.5px dashed var(--line); border-radius: 14px;
+  min-height: 132px; padding: 14px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+  text-align: center; cursor: pointer; transition: border-color 0.15s, color 0.15s;
+}
+.tasteDrop:hover, .tasteDrop:focus-visible { border-color: var(--secondary); color: var(--text); }
+.tasteDrop:disabled { opacity: 0.5; cursor: wait; }
+.tasteBoard[data-empty] .tasteDrop { grid-column: 1 / -1; flex-direction: row; justify-content: flex-start; min-height: 108px; padding: 18px 22px; gap: 16px; text-align: start; }
+.tasteBoard[data-drag] .tasteDrop { border-color: var(--twist); color: var(--text); }
+.tasteDropIcon {
+  flex: none; width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--surface); border: 1px solid var(--line); color: var(--text); font-size: 22px; line-height: 1;
+}
+.tasteDropText { display: flex; flex-direction: column; gap: 3px; }
+.tasteDropTitle { font-size: 14px; color: var(--text); }
+.tasteDropTitle:lang(ar) { font-size: 15px; }
+.tasteDropSub { font-size: 12px; line-height: 1.5; }
+.tasteDropSub:lang(ar) { font-size: 13px; }
+.tasteTile { position: relative; margin: 0; min-height: 132px; border-radius: 14px; overflow: hidden; background: var(--surface); }
+.tasteTileImg { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.tasteTileReading .tasteTileImg { filter: saturate(0.4) brightness(0.75); }
+.tasteScan { position: absolute; inset: 0; overflow: hidden; }
+.tasteScan::after {
+  content: ''; position: absolute; inset-inline: 0; top: -40%; height: 40%;
+  background: linear-gradient(180deg, transparent, rgba(201, 164, 92, 0.55), transparent); animation: scan 1.5s ease-in-out infinite;
+}
+.tasteTileLabel {
+  position: absolute; bottom: 8px; inset-inline-start: 8px; padding: 3px 9px; border-radius: 999px;
+  background: rgba(30, 37, 22, 0.82); color: var(--text); font-size: 11px;
+}
+
+/* ── Taste card: what the user picked so far, then what the backend read from the images ── */
+.tasteCard { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: flex; flex-direction: column; gap: 14px; }
+.tasteCardTitle { font-size: 13px; color: var(--muted); }
+.tasteCardTitle:lang(ar) { font-size: 14px; }
+.tasteCardPal { display: flex; height: 96px; border-radius: 12px; overflow: hidden; }
+.tasteCardPal > span { flex: 1; transition: background-color 0.3s ease; }
+.tasteCardEmpty {
+  align-items: center; justify-content: center; padding: 12px; text-align: center; border: 1px dashed var(--line);
+  font-size: 13px; color: var(--muted);
+}
+.tasteCardStyle { display: flex; flex-direction: column; gap: 2px; font-size: 15px; }
+.tasteCardStyle:lang(ar) { font-size: 16px; }
+.tasteRule { width: 100%; height: 1px; margin: 2px 0; border: 0; background: var(--line); }
+.tasteDnaBlock { display: flex; flex-direction: column; gap: 8px; }
+.tasteBars { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.tasteBarTop { display: flex; justify-content: space-between; gap: 8px; margin-bottom: 5px; font-size: 13px; }
+.tasteBarTop:lang(ar) { font-size: 14px; }
+.tasteBarPct { color: var(--muted); font-variant-numeric: tabular-nums; }
+.tasteBarTrack { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.tasteBarFill { display: block; height: 100%; border-radius: 3px; background: var(--secondary); transition: width 0.6s ease; }
+.tasteBars li:first-child .tasteBarFill { background: var(--twist); }
+
+@keyframes shimmer { to { background-position: -220% 0; } }
+@keyframes scan { to { top: 100%; } }
+
+/* Narrow step (phones, or a narrow window): the three parts, then the taste card */
+@container (max-width: 780px) {
+  .tasteLayout { grid-template-columns: minmax(0, 1fr); grid-template-areas: 'main' 'side'; gap: 26px; }
+  .tasteSide { position: static; }
+}
+@container (max-width: 520px) {
+  .tasteSection { grid-template-columns: 32px minmax(0, 1fr); gap: 12px; }
+  .tasteSection::before { inset-inline-start: 15px; top: 38px; }
+  .tasteNode { width: 32px; height: 32px; font-size: 16px; }
+  .tasteCards { grid-template-columns: minmax(0, 1fr); }
+  .tastePlate { height: 88px; }
+  .tasteShades { height: 104px; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tasteShade, .tastePaintChip, .tasteBarFill, .tasteCardPal > span { transition: none; }
+  .tasteShadeGhost, .tasteCardGhost, .tasteOrb, .tasteScan::after, .tastePlate[aria-busy='true'] { animation: none; }
+}
+
 /* Step 5 */
 .progress { height: 4px; border-radius: 2px; background: var(--line); overflow: hidden; }
 .progressFill { height: 100%; background: var(--twist); transition: width 0.6s ease; }
