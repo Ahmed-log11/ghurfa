@@ -365,16 +365,44 @@ def _where(box: tuple[int, int, int, int], size: tuple[int, int]) -> str:
     return ["far left", "left", "centre", "right", "far right"][min(4, int(x * 5))]
 
 
+def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
+    """Which way a piece faces in the photo, in words, from its rotation and the camera.
+    The front of a piece (a bed's foot, a wardrobe's doors) is +y in its own frame, turned by rotation_deg:
+    we move 60 cm from its middle towards its front and see where that point goes in the photo."""
+    if item.category in ("rug", "lighting", "decor"):   # round or flat: which way they face does not show
+        return ""
+    rad = math.radians(item.rotation_deg or 0)
+    fx, fy = -math.sin(rad), math.cos(rad)
+    z = base_cm + item.h_cm / 2
+    u, _, d = cam.project(np.array([[item.x_cm, item.y_cm, z],
+                                    [item.x_cm + fx * 60, item.y_cm + fy * 60, z]]))
+    closer = d[0] - d[1]                  # how much nearer the camera its front is (cm, of 60)
+    if closer > 42:                       # within 45 degrees of facing the camera
+        side, head = "its front faces the camera", "headboard at the far end"
+    elif closer < -42:
+        side, head = "seen from its back", "headboard nearest the camera"
+    elif u[1] > u[0]:
+        side, head = "seen from its side, its front points to the right of the photo", "headboard on the left"
+    else:
+        side, head = "seen from its side, its front points to the left of the photo", "headboard on the right"
+    return f"{side}, {head}" if item.category == "bed" else side
+
+
 def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, int] | None = None,
-                  missing: list[int] | None = None) -> str:
-    """Prompt for the refine step: image 1 = pasted room, images 2+ = product photos, same order.
+                  missing: list[int] | None = None, facings: list[str] | None = None,
+                  photo_of: list[int | None] | None = None) -> str:
+    """Prompt for the refine step: image 1 = pasted room, then the product photos that were sent.
 
     size: the photo's size, so each piece gets its place in words ("left", "centre"...).
     missing: piece numbers the check did not find in the last try; the retry is told to fix them.
+    facings: which way each piece faces (facing()), so the image model does not turn it.
+    photo_of: for each piece, the number of the image that is its product photo, or None (no photo sent:
+    the piece is already drawn from its real 3D model in image 1). None = every piece has one, in order.
     """
     lines = [
         "Image 1 is a photo of a real room where furniture was put in (pasted product photos or rough "
-        "renders of 3D models). Images 2 onward are the original product photos, in the order listed below.",
+        "renders of 3D models). The other images are product photos, as numbered in the list below. "
+        "Use them ONLY for colour, fabric and material: their camera angle is a studio angle, never copy it.",
         "Make image 1 look like a real photograph: fix the lighting, add natural contact shadows on "
         "the floor, clean the edges and remove any speckles so each piece sits naturally in the room. "
         "Make each product's colour, fabric and material match its product photo exactly.",
@@ -383,7 +411,8 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "like a studio photo pasted in.",
         "Furniture that touches the back wall must stay touching it, with a soft shadow where it meets the wall.",
         "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece "
-        "is and how it is turned. Do not move, resize, replace or remove any piece.",
+        "is and how it is turned, as in image 1, even if it is seen from the side. Do not rotate a bed to face "
+        "the camera. Do not move, resize, replace or remove any piece.",
         "Do not change the walls, doors, windows, curtains, floor, ceiling or camera angle. Do not add anything.",
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
@@ -392,8 +421,11 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
     for n, b in enumerate(boxes, start=1):
         name = names.get(b.item.product_id, b.item.category)
         where = f", {_where(b.box, size)} of the photo" if size else ""
+        turn = f", {facings[n - 1]}" if facings and facings[n - 1] else ""
+        ref = (n + 1) if photo_of is None else photo_of[n - 1]
+        ref_text = f" Product photo: image {ref}." if ref else " Already drawn from its 3D model in image 1."
         lines.append(f"{n}. {b.item.category}: {name} "
-                     f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm{where})")
+                     f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm{where}{turn}).{ref_text}")
     if missing:
         names_missing = ", ".join(f"{n} ({boxes[n - 1].item.category})" for n in missing if 0 < n <= len(boxes))
         lines += ["", f"In the last try these pieces were missing or moved: {names_missing}. "

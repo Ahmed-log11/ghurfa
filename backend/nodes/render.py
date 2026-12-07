@@ -107,13 +107,22 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     result, verified, tries = None, False, 0
     if renderer is not None:
         names = rt.product_names()
-        refs = [rt.product_image(b.item.product_id) for b in boxes]
+        # pieces drawn from a real 3D model get no product photo: the studio photo's front angle made
+        # the image model turn them (a bed seen from the side came back facing the camera)
+        refs, photo_of = [], []
+        for b in boxes:
+            ref = None if rt.model_file(b.item.product_id) else rt.product_image(b.item.product_id)
+            if ref is not None:
+                refs.append(ref)
+            photo_of.append(len(refs) + 1 if ref is not None else None)
+        cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
+        facings = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
         area = img.size[0] * img.size[1]
         big = {n for n, b in enumerate(boxes, start=1)
                if (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) >= SMALL_BOX * area}
         missing: list[int] = []
         for tries in range(1, MAX_RETRIES + 1):
-            prompt = rt.render_prompt(boxes, names, img.size, missing)
+            prompt = rt.render_prompt(boxes, names, img.size, missing, facings, photo_of)
             try:
                 candidate = renderer(pasted, guide, refs, prompt)
             except Exception:       # API down, quota, bad answer: try again, then fall back

@@ -415,3 +415,32 @@ def test_a_lamp_on_a_nightstand_is_drawn_at_the_nightstand_height():
     floor_lamp = Item(product_id="p_0004", category="lighting", w_cm=30, d_cm=30, h_cm=160, price_sar=1,
                       x_cm=300, y_cm=20, rotation_deg=0, reason="x")
     assert stand_heights(room_info, [stand, lamp, floor_lamp]) == [0.0, 59.0, 0.0]
+
+
+def test_facing_says_where_a_bed_headboard_is():
+    from backend.schemas.room import Item, RoomInfo
+    from backend.tools.render import camera, facing
+    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    cam = camera("north", info, (900, 690))
+    # rotation 90: the foot points west, so the headboard is on the east wall: the right of a north photo
+    side = Item(product_id="p_0006", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1,
+                x_cm=250, y_cm=200, rotation_deg=90, reason="x")
+    assert "headboard on the right" in facing(cam, side)
+    # rotation 0: the foot points south, towards the phone
+    front = side.model_copy(update={"x_cm": 175, "y_cm": 110, "rotation_deg": 0})
+    assert "faces the camera" in facing(cam, front)
+
+
+def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node.rt, "model_file", lambda pid: "x.glb")
+    monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)   # no real model to draw here
+    sent = []
+
+    def renderer(photo, guide, refs, prompt):
+        sent.append((refs, prompt))
+        return Image.new("RGB", photo.size, (10, 10, 10))
+
+    render(initial_state(room), (renderer, None))
+    refs, prompt = sent[0]
+    assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt
