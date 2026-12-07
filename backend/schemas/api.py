@@ -204,6 +204,34 @@ class PickRequest(ApiModel):
 # Response: StyleDNA (room.py). GET /rooms/{id}/taste returns StyleDNA or null.
 
 
+class ShadesRequest(ApiModel):
+    """POST /rooms/{id}/taste/shades: the colour the user picked first."""
+
+    color: str = Field(pattern=HEX_COLOR_PATTERN)
+
+
+class ShadesResponse(BaseModel):
+    shades: list[str]  # 7 shades, light to dark; the colour itself is one of them
+
+
+class SuggestRequest(ApiModel):
+    """POST /rooms/{id}/taste/suggest: the shade the user picked, and the language for names."""
+
+    color: str = Field(pattern=HEX_COLOR_PATTERN)
+    lang: Literal["ar", "en"] = "ar"
+
+
+class SuggestedPalette(BaseModel):
+    name: str
+    why: str
+    colors: list[str]  # 5 colours, the user's colour among them
+
+
+class SuggestResponse(BaseModel):
+    palettes: list[SuggestedPalette]  # always 3
+    source: Literal["agent", "rules"]  # agent = Claude made them; rules = no Claude (or it failed)
+
+
 # ---------------------------------------------------------------------------
 # Assist
 # ---------------------------------------------------------------------------
