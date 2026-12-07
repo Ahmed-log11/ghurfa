@@ -51,7 +51,13 @@ def renders_dir() -> Path:
 
 
 def default_models() -> tuple[Renderer | None, Checker | None]:
-    """fal.ai renderer if FAL_KEY is set, Gemini checker if GEMINI_API_KEY is set."""
+    """fal.ai renderer if FAL_KEY is set, Gemini checker if GEMINI_API_KEY is set.
+    Test mode (GHURFA_NO_SPEND=1): neither, so the render is the 3D models drawn into the photo: free,
+    and exactly the 3D's layout."""
+    from ml.vision.product_to_3d import no_spend   # here: keeps the render node light to import
+
+    if no_spend():
+        return None, None
     fal_key, gemini_key = os.environ.get("FAL_KEY"), os.environ.get("GEMINI_API_KEY")
     names = rt.product_names()
     renderer = (lambda pasted, guide, refs, prompt: rt.fal_render(pasted, refs, prompt, fal_key)) if fal_key else None
@@ -105,6 +111,7 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     guide = rt.guide_image(img, boxes)
     pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners)   # real products, right places
     result, verified, tries = None, False, 0
+    missing: list[int] = []
     if renderer is not None:
         names = rt.product_names()
         # pieces drawn from a real 3D model get no product photo: the studio photo's front angle made
@@ -117,10 +124,11 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
             photo_of.append(len(refs) + 1 if ref is not None else None)
         cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
         facings = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
+        for b, f in zip(boxes, facings):
+            b.facing = f                       # the checker is told the same directions as the image model
         area = img.size[0] * img.size[1]
         big = {n for n, b in enumerate(boxes, start=1)
                if (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) >= SMALL_BOX * area}
-        missing: list[int] = []
         for tries in range(1, MAX_RETRIES + 1):
             prompt = rt.render_prompt(boxes, names, img.size, missing, facings, photo_of)
             try:
@@ -140,13 +148,21 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
                 verified = True
                 break
 
+    # fal moved or turned a big piece in every try: show the 3D models drawn into the photo instead, so
+    # what the user sees always follows the solver's layout and the 3D (not as polished, never wrong)
+    fell_back = result is not None and not verified and checker is not None and bool(missing)
+    if fell_back:
+        result = None
     simple = result is None
     if simple:
         result = pasted
 
     rid, url = save(room.id, result, len(room.renders) + 1)
     new = Render(id=rid, url=url, source_photo=photo.id, verified=verified)
-    if simple:
+    if fell_back:
+        text = (f"The image model moved or turned some pieces in {tries} tries, so this is the exact preview "
+                f"of your design: {len(boxes)} items drawn from their 3D models in your {photo.wall} wall photo.")
+    elif simple:
         text = f"Made a simple preview of {len(boxes)} items in your {photo.wall} wall photo."
     elif verified:
         text = f"Rendered {len(boxes)} items in your {photo.wall} wall photo and checked the layout."

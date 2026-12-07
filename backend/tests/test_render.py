@@ -444,3 +444,31 @@ def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
     render(initial_state(room), (renderer, None))
     refs, prompt = sent[0]
     assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt
+
+
+def test_when_the_image_model_keeps_moving_a_piece_the_exact_preview_is_shown(room):
+    out = render(initial_state(room), (lambda *a: Image.new("RGB", a[0].size, (10, 10, 10)),
+                                       lambda guide, img, boxes: (False, [1])))
+    assert "exact preview" in out["events"][0].text
+    assert out["room"].renders[-1].verified is False
+
+
+def test_test_mode_spends_nothing(monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setenv("GHURFA_NO_SPEND", "1")
+    monkeypatch.setenv("FAL_KEY", "x")
+    monkeypatch.setenv("GEMINI_API_KEY", "x")
+    assert node.default_models() == (None, None)          # no image model, no checker: the free exact preview
+
+
+def test_a_piece_behind_the_photographer_is_left_out():
+    from backend.schemas.room import Item, RoomInfo
+    from backend.tools.render import project_items
+    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    # photo of the north wall; the wardrobe stands against the south wall, where the phone is
+    wardrobe = Item(product_id="p_0005", category="wardrobe", w_cm=192, d_cm=53, h_cm=210, price_sar=1,
+                    x_cm=101, y_cm=418.5, rotation_deg=180, reason="x")
+    bed = Item(product_id="p_0006", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1,
+               x_cm=175, y_cm=110, rotation_deg=0, reason="x")
+    shown = [b.item.category for b in project_items(info, [wardrobe, bed], "north", (900, 690))]
+    assert shown == ["bed"]

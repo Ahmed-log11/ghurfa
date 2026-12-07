@@ -345,6 +345,16 @@ def match(
         else:
             kept.append(p)
 
+    # Test mode (GHURFA_NO_TRELLIS=1 or GHURFA_NO_SPEND=1, Basma): products that already have a real 3D model
+    # come first and alone, so a test design pays for no new model. Only when one of them passes every
+    # filter above; else nothing changes.
+    from ml.vision.product_to_3d import modelled_ids, no_trellis   # here: matching stays light to import
+    if no_trellis():
+        ready = modelled_ids()
+        if any(p.product_id in ready for p in kept):
+            kept = [p for p in kept if p.product_id in ready]
+            notes.append("test mode: only products that already have a 3D model")
+
     if clip_scores is None:
         clip_scores = clip_taste_scores(room.style_dna, [p.product_id for p in kept])
     pal_scores = palette_scores(room.style_dna, [p.product_id for p in kept])

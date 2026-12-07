@@ -31,6 +31,33 @@ MAX_STRETCH = 0.20     # more than 20% difference between axes = the 3D shape is
 NO_TRELLIS = {"rug"}   # flat pieces: TRELLIS cannot make them, the box with the photo on top is better
 
 
+def _flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def no_spend() -> bool:
+    """Free test mode (GHURFA_NO_SPEND=1): nothing that costs money runs. Everything no_trellis() does,
+    and no image model either: the render is the 3D models drawn into the photo."""
+    return _flag("GHURFA_NO_SPEND")
+
+
+def no_trellis() -> bool:
+    """Cheap test mode (GHURFA_NO_TRELLIS=1, or GHURFA_NO_SPEND=1): no new TRELLIS model (about $0.25 per
+    product); pieces without one stay free boxes, and the design uses products that already have a real
+    3D model where the catalog has one of that kind. The realistic render (fal) still runs."""
+    return no_spend() or _flag("GHURFA_NO_TRELLIS")
+
+
+def modelled_ids() -> set[str]:
+    """Products that already have a real TRELLIS model (here or saved in SEED_DIR): free to show."""
+    out = set()
+    for folder in (MODELS_DIR, SEED_DIR):
+        if folder.exists():
+            out |= {g.stem for g in folder.glob("*.glb")
+                    if not g.stem.endswith(("_raw", "_trial")) and not g.with_suffix(".box").exists()}
+    return out
+
+
 def seed(pid: str) -> None:
     """Copies this product's saved model (and its .box marker) from SEED_DIR if MODELS_DIR has none."""
     src = SEED_DIR / f"{pid}.glb"
@@ -338,6 +365,8 @@ def trellis_used() -> int:
 
 def worth_trying_trellis(pid: str) -> bool:
     """True if a real model could still be made: no file yet, or a box for which TRELLIS was never tried."""
+    if no_trellis():
+        return False
     row = load_catalog().get(pid)
     if row is not None and row.get("category") in NO_TRELLIS:
         return False
@@ -360,8 +389,8 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
     if kind:
         return final, kind
 
-    # 2. this asks TRELLIS for a real model (never for flat pieces like rugs)
-    use_trellis = use_trellis and row.get("category") not in NO_TRELLIS
+    # 2. this asks TRELLIS for a real model (never for flat pieces like rugs, never in test mode)
+    use_trellis = use_trellis and row.get("category") not in NO_TRELLIS and not no_trellis()
     if use_trellis and make_trellis(row):
         return final, "trellis"
 

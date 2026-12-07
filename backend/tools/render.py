@@ -51,6 +51,11 @@ CATALOG_DIR = REPO_ROOT / "data" / "catalog"
 CAMERA_HEIGHT_CM = 140      # phone held at chest height
 CAMERA_FOV_DEG = 70         # typical phone main camera, across the long side of the photo
 MIN_DEPTH_CM = 30           # closer than this to the camera: not in the photo
+# A piece this close to the phone, or covering this much of the photo, stands where the photographer
+# stood (behind or right beside the camera): it cannot be shown in this photo, so it is left out of it.
+# (The 3D still shows it: it is in the room, just not in front of this camera.)
+TOO_CLOSE_CM = 100.0
+MAX_BOX_SHARE = 0.5
 LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
 CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
 FLAT_CM = 5                 # rugs and prayer mats: drawn first, under everything
@@ -80,6 +85,7 @@ class ItemBox:
     box: tuple[int, int, int, int]   # x1, y1, x2, y2
     depth_cm: float
     base_cm: float = 0.0   # how high it stands: a table lamp on a nightstand stands at the nightstand's height
+    facing: str = ""       # which way it faces in this photo, in words (facing()); set by the render node
 
 
 # The wall a photo faces, as the camera sees it: its left end on the floor, the direction from
@@ -299,6 +305,8 @@ def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tup
         if x2 - x1 < 4 or y2 - y1 < 4:      # outside the photo or too small to draw
             continue
         _, _, centre = cam.project(np.array([[item.x_cm, item.y_cm, 0.0]]))
+        if centre[0] < TOO_CLOSE_CM or (x2 - x1) * (y2 - y1) > MAX_BOX_SHARE * w_px * h_px:
+            continue                         # where the photographer stood: not in this photo
         out.append(ItemBox(i, item, (x1, y1, x2, y2), float(centre[0]), base[i]))
     return sorted(out, key=lambda b: (b.item.h_cm > FLAT_CM, -b.depth_cm))
 
@@ -435,8 +443,10 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
 
 CHECK_PROMPT = (
     "Image 1 is a guide: a room photo with numbered boxes. Image 2 is a render that should show "
-    "furniture inside those boxes. The list says what each box should hold.\n{listing}\n"
-    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true}}, ...]}}'
+    "furniture inside those boxes. The list says what each box should hold and which way it faces.\n{listing}\n"
+    "For each piece answer: present (it is in image 2), in_box (it stands in its box) and turned (it faces "
+    "the way the list says; a bed seen from the side must not face the camera).\n"
+    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true, "turned": true}}, ...]}}'
 )
 
 
@@ -494,6 +504,7 @@ def gemini_check(guide: Image.Image, render: Image.Image, boxes: list[ItemBox],
                  names: dict[str, str], api_key: str) -> tuple[bool, list[int]]:
     """(passed, missing box numbers). Passes when every item is present and in its box."""
     listing = "\n".join(f"{n}. {b.item.category}: {names.get(b.item.product_id, b.item.category)}"
+                        + (f" ({b.facing})" if b.facing else "")
                         for n, b in enumerate(boxes, start=1))
     data = _gemini(CHECK_MODEL, [{"text": CHECK_PROMPT.format(listing=listing)}, _part(guide), _part(render)],
                    api_key, want_image=False)
@@ -506,7 +517,7 @@ def parse_check(text: str, n_items: int) -> tuple[bool, list[int]]:
     """Read the checker's JSON. Anything unreadable counts as a failed check."""
     try:
         start, end = text.index("{"), text.rindex("}") + 1
-        found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box"))
+        found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box")) and bool(i.get("turned", True))
                  for i in json.loads(text[start:end]).get("items", [])}
     except (ValueError, KeyError, TypeError, AttributeError):
         return False, list(range(1, n_items + 1))
@@ -531,12 +542,21 @@ def _cutout(img: Image.Image, white: int = 235) -> Image.Image:
 
 
 def model_file(product_id: str) -> Path | None:
-    """The product's real 3D model (.glb from TRELLIS), or None if it only has a box or nothing."""
+    """The same .glb the 3D tab shows (GET /products/{id}/model): the TRELLIS model, or else the free box
+    at the catalog size with the product photo on its front, made now if missing. Both are turned and
+    placed exactly like the solver says, so the render and the 3D match. None only if no box can be made."""
     from ml.vision import product_to_3d as p3d          # here, not at the top: keeps the two modules apart
 
-    if p3d.model_kind(product_id) == "trellis":
+    if p3d.model_kind(product_id) is not None:
         return p3d.MODELS_DIR / f"{product_id}.glb"
-    return None
+    row = p3d.load_catalog().get(product_id)
+    if row is None:
+        return None
+    try:
+        path, _ = p3d.model_for(row, use_trellis=False)     # the free box, never TRELLIS
+        return path
+    except Exception:                                     # no product photo to put on it: paste instead
+        return None
 
 
 def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | None = None,
