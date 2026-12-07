@@ -237,6 +237,12 @@ export function makeRender(id: string, allWalls = false): Promise<RenderResponse
   return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render${allWalls ? '?all_walls=true' : ''}`, { method: 'POST' });
 }
 
+/** Screen 6 walk-around 3D (Basma): GET /rooms/{id}/walls/{wall}/texture → the wall's own photo,
+ *  straightened with its corners, as an object URL (revoke it when done). 404 = no photo with corners. */
+export function wallTextureUrl(id: string, wall: Wall, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/walls/${wall}/texture`, signal);
+}
+
 /** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */
 export function renderImageUrl(id: string, renderId: string, signal?: AbortSignal): Promise<string> {
   return imageUrl(`/rooms/${encodeURIComponent(id)}/renders/${encodeURIComponent(renderId)}/image`, signal);

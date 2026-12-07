@@ -144,26 +144,27 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
         </div>
       )}
 
-      {/* turning: physical left / right (not start / end), so the arrows point the way the view turns */}
+      {/* turning: physical left / right (not start / end), so the arrows point the way the view turns;
+          SVG chevrons, since the ‹ › characters are mirrored in RTL */}
       {shots.length > 1 && (
         <>
           <button type="button" className={s.miniBtn} onClick={() => turn(-1)} aria-label={t('renderTurnLeft')}
-            style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 22, width: 44, height: 44, borderRadius: 999 }}>‹</button>
+            style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 22, width: 44, height: 44, borderRadius: 999, display: 'grid', placeItems: 'center' }}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
           <button type="button" className={s.miniBtn} onClick={() => turn(1)} aria-label={t('renderTurnRight')}
-            style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 22, width: 44, height: 44, borderRadius: 999 }}>›</button>
+            style={{ position: 'absolute', right: 12, top: '50%', transform: 'translateY(-50%)', fontSize: 22, width: 44, height: 44, borderRadius: 999, display: 'grid', placeItems: 'center' }}><svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg></button>
         </>
       )}
 
-      {/* which way the user faces: the 4 directions, the photographed ones clickable */}
+      {/* which way the user faces: the 4 directions, the photographed ones clickable; small, in the top corner */}
       {shots.length > 0 && (
         <div role="tablist" aria-label={t('renderTurnHint')}
-          style={{ position: 'absolute', left: '50%', bottom: 56, transform: 'translateX(-50%)', display: 'flex', gap: 6, ...chip, padding: 4 }}>
+          style={{ position: 'absolute', insetInlineEnd: 12, top: 12, display: 'flex', gap: 2, ...chip, padding: 3 }}>
           {WALLS.map((w) => {
             const i = shots.findIndex((v) => v.wall === w);
             const on = current?.wall === w;
             return (
               <button key={w} type="button" role="tab" aria-selected={on} disabled={i < 0} onClick={() => setAt(i)}
-                style={{ border: 0, borderRadius: 999, padding: '4px 10px', cursor: i < 0 ? 'default' : 'pointer', fontSize: 13,
+                style={{ border: 0, borderRadius: 999, padding: '3px 8px', cursor: i < 0 ? 'default' : 'pointer', fontSize: 12,
                   background: on ? '#F4F2EC' : 'transparent', color: on ? '#23291D' : i < 0 ? 'rgba(255,255,255,0.35)' : '#fff' }}>
                 {wallName(w)}
               </button>
@@ -188,7 +189,7 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
         {error && <span className={s.small} role="alert" style={chip}>{error}</span>}
       </div>
       {shots.length > 1 && (
-        <span className={s.small} style={{ position: 'absolute', insetInlineEnd: 12, top: 12, ...chip }}>{t('renderTurnHint')}</span>
+        <span className={s.small} style={{ position: 'absolute', left: '50%', bottom: 12, transform: 'translateX(-50%)', ...chip, opacity: 0.8 }}>{t('renderTurnHint')}</span>
       )}
     </div>
   );

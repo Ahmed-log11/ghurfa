@@ -32,7 +32,7 @@ from typing import get_args
 
 from fastapi import APIRouter, Depends, File, Form, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, Response
 from PIL import Image, ImageOps, UnidentifiedImageError
 from pydantic import BaseModel, Field, ValidationError
 
@@ -178,6 +178,23 @@ def render_image(room_id: str, render_id: str, user: User = Depends(current_user
     if not path.exists():
         raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/walls/{wall}/texture", responses={200: {"content": {"image/jpeg": {}}}, **_ERRORS})
+def wall_texture(room_id: str, wall: Wall, user: User = Depends(current_user)) -> Response:
+    """The newest photo of this wall, straightened with its 4 corners into the wall's real shape, for the
+    walk-around 3D on screen 6. 404 when the wall has no photo with corners. Only the room's owner gets it."""
+    room = _room(room_id, user)
+    photo = next((p for p in reversed(room.photos) if p.wall == wall and p.corners), None)
+    path = scout.photo_path(photo) if photo else None
+    if path is None or not path.exists():
+        raise ApiError(404, "room_not_found", f"No {wall} wall photo with corners in this room")
+    from backend.tools.render import wall_texture as straighten   # here: keeps this route module light
+    with Image.open(path) as img:
+        flat = straighten(ImageOps.exif_transpose(img), photo.corners, wall, room.room)
+    buf = io.BytesIO()
+    flat.save(buf, format="JPEG", quality=88)
+    return Response(buf.getvalue(), media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
 
 @router.patch("/photos/{photo_id}/corners", response_model=Photo, responses=_ERRORS)

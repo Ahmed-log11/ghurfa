@@ -423,7 +423,8 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "the camera. Do not move, resize, replace or remove any piece.",
         "Do not change the walls, doors, windows, curtains, floor, ceiling or camera angle. Do not add anything.",
         "Every window has light linen curtains, floor length, hung from the ceiling on both sides (drawn flat in "
-        "image 1): make them real soft fabric with natural folds, keep their place and colour.",
+        "image 1): make them real soft fabric with natural folds, keep their place and colour. Exactly two curtain "
+        "panels per window and no curtains anywhere else.",
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
         "",
@@ -559,6 +560,28 @@ def model_file(product_id: str) -> Path | None:
         return path
     except Exception:                                     # no product photo to put on it: paste instead
         return None
+
+
+# ---------------------------------------------------------------------------
+# Wall photos as textures for the walk-around 3D (Screen 6)
+# ---------------------------------------------------------------------------
+
+TEXTURE_PX_PER_CM = 3.0     # 3 px per cm: a 4 m wall becomes a 1200 px wide picture
+TEXTURE_MAX_PX = 2048
+
+
+def wall_texture(photo: Image.Image, corners: list[tuple[float, float]], wall: Wall, room: RoomInfo) -> Image.Image:
+    """The photographed wall, straightened: the part of the photo inside its 4 corners (top-left,
+    top-right, bottom-right, bottom-left), stretched to a flat rectangle the wall's real shape
+    (wall length x room height). Laid on the wall in the 3D, the room looks like the user's own."""
+    length, height = room.wall_length(wall), room.height_cm
+    k = min(TEXTURE_PX_PER_CM, TEXTURE_MAX_PX / max(length, height))
+    w, h = max(1, round(length * k)), max(1, round(height * k))
+    rect = np.array([(0, 0), (w, 0), (w, h), (0, h)], float)
+    H = _homography(rect, np.array(corners, float))       # texture pixel -> photo pixel
+    H = H / H[2, 2]
+    coeffs = (H[0, 0], H[0, 1], H[0, 2], H[1, 0], H[1, 1], H[1, 2], H[2, 0], H[2, 1])
+    return photo.convert("RGB").transform((w, h), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
 
 
 # Curtains on every window (the only thing added that is not a catalog product): two panels from the
