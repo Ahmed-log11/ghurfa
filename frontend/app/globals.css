@@ -11,9 +11,10 @@
 
   --font-display: 'Instrument Serif', Georgia, serif;
   --font-body: 'Inter', system-ui, sans-serif;
-  --font-ar: 'IBM Plex Sans Arabic', 'Inter', system-ui, sans-serif;
-  /* Arabic headings: a Naskh with contrast, to sit next to Instrument Serif */
-  --font-ar-display: 'Markazi Text', 'IBM Plex Sans Arabic', serif;
+  /* Arabic: Amiri (a classic Naskh, close to AMoshref-Naskh) for headings and text.
+     Amiri has weights 400 and 700 only: 500 shows as 400, 600 as 700. */
+  --font-ar: 'Amiri', 'IBM Plex Sans Arabic', 'Inter', system-ui, serif;
+  --font-ar-display: 'Amiri', 'Markazi Text', 'IBM Plex Sans Arabic', serif;
 }
 
 /* Accent "twist": gold by default (see components/landing/twist.ts) */

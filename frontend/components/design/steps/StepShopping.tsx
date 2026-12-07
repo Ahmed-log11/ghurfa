@@ -172,7 +172,7 @@ function Summary({ total, limit, lang, note, real = false }: { total: number; li
   const share = async () => {
     const url = window.location.href;
     try {
-      if (navigator.share) await navigator.share({ title: 'Ghurfa', url });
+      if (navigator.share) await navigator.share({ title: 'LamH', url });
       else { await navigator.clipboard.writeText(url); setCopied(true); }
     } catch { /* user closed the share sheet */ }
   };

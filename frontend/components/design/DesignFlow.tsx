@@ -235,7 +235,7 @@ export default function DesignFlow() {
     <div className={s.page} dir={dir} lang={lang}>
       <header className={s.header}>
         <div className={s.headStart}>
-          <a href="/" className={s.logo} aria-label="Ghurfa"><span className={s.logoAr}>غرفة</span><span className={s.logoEn}>Ghurfa</span></a>
+          <a href="/" className={s.logo} aria-label="LamH"><span className={s.logoAr}>لمح</span><span className={s.logoEn}>LamH</span></a>
           <a href="/profile#rooms" className={s.roomName}>{st.name[lang]}</a>
         </div>
         <div className={s.headEnd}>

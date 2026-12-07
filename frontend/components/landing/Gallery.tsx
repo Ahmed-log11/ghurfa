@@ -12,10 +12,10 @@ export default function Gallery() {
 
   return (
     <section id="rooms" className={s.section}>
-      <p className={s.eyebrow}>{t('roomsEyebrow')}</p>
       <h2 className={s.sectionTitle}>{t('roomsTitle')}</h2>
       <div className={s.gallery}>
-        {[...ROOMS].sort((a, b) => Number(b.ready) - Number(a.ready)).map((room) => (
+        {/* Only rooms with a ready image; set ready: true in content.ts to show majlis / kids later. */}
+        {ROOMS.filter((room) => room.ready).map((room) => (
           <figure key={room.id} className={s.room}>
             {!room.ready || missing[room.id] ? (
               <div className={s.roomEmpty}>{t('roomsSoon')}</div>

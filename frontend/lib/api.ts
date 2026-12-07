@@ -71,21 +71,21 @@ export type ErrorCode =
   | 'unknown';
 
 const MESSAGES: Record<ErrorCode, { ar: string; en: string }> = {
-  invalid_dimensions: { ar: 'مقاس الغرفة خارج الحدود المسموحة.', en: 'The room size is out of range.' },
-  invalid_image: { ar: 'الملف مو صورة، أو حجمه كبير.', en: 'That file is not an image, or it is too large.' },
-  low_confidence: { ar: 'نحتاج صور أكثر للغرفة.', en: 'We need more photos of the room.' },
-  no_fit: { ar: 'ما لقينا ترتيب يناسب مساحة الغرفة.', en: 'We could not find a layout that fits the room.' },
-  over_budget: { ar: 'ما فيه مجموعة قطع تناسب الميزانية.', en: 'No set of pieces fits the budget.' },
-  off_topic: { ar: 'أقدر أساعدك في تصميم غرفتك بس.', en: 'I can only help with designing your room.' },
-  room_not_found: { ar: 'ما لقينا هذي الغرفة.', en: 'We could not find that room.' },
-  invalid_request: { ar: 'فيه بيانات ناقصة أو غير صحيحة.', en: 'Some details are missing or not valid.' },
-  unauthorized: { ar: 'انتهت الجلسة، سجّل دخول من جديد.', en: 'Your session has ended. Sign in again.' },
-  invalid_credentials: { ar: 'الإيميل أو كلمة المرور غير صحيحة.', en: 'Wrong email or password.' },
-  email_taken: { ar: 'فيه حساب بهذا الإيميل. سجّل دخول بدال.', en: 'An account with this email already exists. Sign in instead.' },
-  invalid_google_token: { ar: 'تعذّر التحقق من حساب Google. حاول مرة أخرى.', en: 'We could not verify your Google account. Try again.' },
-  google_disabled: { ar: 'تسجيل الدخول عبر Google غير متاح حاليًا.', en: 'Google sign-in is not available right now.' },
-  network: { ar: 'ما قدرنا نوصل للخادم. تأكد من الاتصال وجرّب مرة ثانية.', en: 'Could not reach the server. Check your connection and try again.' },
-  unknown: { ar: 'صار خطأ. جرّب مرة ثانية.', en: 'Something went wrong. Try again.' },
+  invalid_dimensions: { ar: 'مقاس الغرفة خارج الحدود المسموحة', en: 'The room size is out of range' },
+  invalid_image: { ar: 'الملف مو صورة، أو حجمه كبير', en: 'That file is not an image, or it is too large' },
+  low_confidence: { ar: 'نحتاج صور أكثر للغرفة', en: 'We need more photos of the room' },
+  no_fit: { ar: 'ما لقينا ترتيب يناسب مساحة الغرفة', en: 'We could not find a layout that fits the room' },
+  over_budget: { ar: 'ما فيه مجموعة قطع تناسب الميزانية', en: 'No set of pieces fits the budget' },
+  off_topic: { ar: 'أقدر أساعدك في تصميم غرفتك بس', en: 'I can only help with designing your room' },
+  room_not_found: { ar: 'ما لقينا هذي الغرفة', en: 'We could not find that room' },
+  invalid_request: { ar: 'فيه بيانات ناقصة أو غير صحيحة', en: 'Some details are missing or not valid' },
+  unauthorized: { ar: 'انتهت الجلسة، سجّل دخول من جديد', en: 'Your session has ended. Sign in again' },
+  invalid_credentials: { ar: 'الإيميل أو كلمة المرور غير صحيحة', en: 'Wrong email or password' },
+  email_taken: { ar: 'فيه حساب بهذا الإيميل. سجّل دخول بدال', en: 'An account with this email already exists. Sign in instead' },
+  invalid_google_token: { ar: 'تعذّر التحقق من حساب Google. حاول مرة أخرى', en: 'We could not verify your Google account. Try again' },
+  google_disabled: { ar: 'تسجيل الدخول عبر Google غير متاح حاليًا', en: 'Google sign-in is not available right now' },
+  network: { ar: 'ما قدرنا نوصل للخادم. تأكد من الاتصال وجرّب مرة ثانية', en: 'Could not reach the server. Check your connection and try again' },
+  unknown: { ar: 'صار خطأ. جرّب مرة ثانية', en: 'Something went wrong. Try again' },
 };
 
 export class ApiError extends Error {

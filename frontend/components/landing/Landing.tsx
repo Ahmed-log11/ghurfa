@@ -66,7 +66,6 @@ export default function Landing() {
 
       <footer className={s.footer}>
         <span>{t('footer')}</span>
-        <span>{t('credit')}</span>
       </footer>
     </div>
   );

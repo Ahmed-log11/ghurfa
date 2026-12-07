@@ -73,9 +73,9 @@ export default function SiteNav({ lang, onLang, onStart, signedIn = false, activ
     <>
     <header className={signedIn ? `${s.nav} ${s.navSolid}` : s.nav}>
       <div className={s.bar}>
-        <a href="/" className={s.logo} aria-label="Ghurfa">
-          <span className={s.logoAr}>غرفة</span>
-          <span className={s.logoEn}>Ghurfa</span>
+        <a href="/" className={s.logo} aria-label="LamH">
+          <span className={s.logoAr}>لمح</span>
+          <span className={s.logoEn}>LamH</span>
         </a>
 
         <nav className={s.links} aria-label={t('menu')}>
