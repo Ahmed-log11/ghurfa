@@ -15,6 +15,8 @@ Kinds of edit (Arabic or English):
     cheaper   "سرير أرخص", "cheaper sofa", "أرخص" (the most expensive piece)
     bigger    "دولاب أكبر", "bigger bed"
     smaller   "سرير أصغر", "smaller sofa"
+    another   "بدّل السرير", "سرير ثاني", "another sofa" (the next product in matching's ranking,
+              within what is left of the budget; same size class first)
     cozy      "أبيها أدفى", "make it cozier" (adds a rug, then a floor lamp)
     space     "كبّر الممر", "more space" (re-arranges, or takes out a small piece)
 
@@ -59,16 +61,16 @@ MOVE_TRIES = 5         # spots along the wall tried for a "move" (centre, then s
 # Longer / more specific words first: "سجادة صلاة" before "سجادة", "طاولة تلفزيون" before "طاولة".
 CATEGORY_WORDS: list[tuple[str, list[str]]] = [
     ("prayer_mat", ["سجادة صلاة", "سجادة الصلاة", "prayer mat"]),
-    ("tv_unit", ["طاولة تلفزيون", "طاولة التلفزيون", "تلفزيون", "tv unit", "tv"]),
-    ("nightstand", ["كومودينو", "كوميدينو", "كومدينو", "nightstands", "nightstand", "bedside table"]),
-    ("desk_chair", ["كرسي", "كراسي", "chairs", "chair"]),
+    ("tv_unit", ["طاولة تلفزيون", "طاولة التلفزيون", "طاولة تلفاز", "تلفزيون", "تلفاز", "tv unit", "tv"]),
+    ("nightstand", ["طاولة سرير", "طاولة جانبية", "كومودينو", "كوميدينو", "كومدينو", "nightstands", "nightstand", "bedside table"]),
+    ("desk_chair", ["كرسي مكتب", "كرسي", "كراسي", "desk chair", "chairs", "chair"]),
     ("desk", ["مكتب", "مكاتب", "desks", "desk"]),
     ("bed", ["سرير", "سراير", "أسرة", "beds", "bed"]),
     ("wardrobe", ["دولاب", "دواليب", "خزانة", "خزائن", "wardrobes", "wardrobe", "closets", "closet"]),
-    ("sofa", ["كنبة", "كنب", "جلسة", "sofas", "sofa", "couches", "couch"]),
+    ("sofa", ["كنبة", "كنب", "جلسة", "أريكة", "اريكة", "أرائك", "sofas", "sofa", "couches", "couch"]),
     ("table", ["طاولة", "طاولات", "tables", "table"]),
     ("rug", ["سجادة", "سجاد", "زولية", "زوالي", "rugs", "rug", "carpets", "carpet"]),
-    ("lighting", ["أباجورة", "اباجورة", "أباجورات", "لمبة", "لمبات", "إضاءة", "اضاءة", "lamps", "lamp", "lights", "light"]),
+    ("lighting", ["أباجورة", "اباجورة", "أباجورات", "لمبة", "لمبات", "إضاءة", "اضاءة", "مصباح", "مصابيح", "lamps", "lamp", "lights", "light"]),
     ("decor", ["لوحة", "مراية", "مرآة", "مزهرية", "ديكور", "decor", "mirror", "vase", "painting"]),
 ]
 ACTION_WORDS: list[tuple[str, list[str]]] = [
@@ -81,6 +83,11 @@ ACTION_WORDS: list[tuple[str, list[str]]] = [
     ("add", ["أضف", "اضف", "ضيف", "زد", "أبي", "ابي", "add", "i want", "put a"]),
     ("move", ["حرك", "حرّك", "انقل", "ودّ", "ود ", "move", "put the", "place the"]),
 ]
+# "Swap the bed" / "another sofa": the user wants a different product, no direction (Shaden's request).
+ANOTHER_WORDS = ["خيار ثاني", "خيار آخر", "خيار اخر", "غيره", "ثاني", "ثانية", "آخر", "اخر", "أخرى", "اخرى",
+                 "بدّل", "بدل", "استبدل", "another", "other option", "different", "something else", "replace", "swap"]
+# An explicit "add" keeps "add another rug" an add (not a swap).
+ADD_VERBS = ["أضف", "اضف", "ضيف", "زد", "add", "put a"]
 # "Change the wardrobe" says which piece but not which way: the rules ask instead of guessing.
 CHANGE_WORDS = ["غيّر", "غير", "بدّل", "بدل", "استبدل", "change", "replace", "swap"]
 WALL_WORDS: list[tuple[str, list[str]]] = [
@@ -108,10 +115,11 @@ def _has(text: str, word: str) -> bool:
 
 
 def _first(text: str, table) -> str | None:
+    # The first word in the text wins; at the same place the longer one ("طاولة تلفاز" over "طاولة").
     hits = [(text.find(w) if not re.fullmatch(r"[a-z ]+", w) else
-             (m.start() if (m := re.search(rf"\b{re.escape(w.strip())}\b", text)) else -1), key)
+             (m.start() if (m := re.search(rf"\b{re.escape(w.strip())}\b", text)) else -1), -len(w), key)
             for key, words in table for w in words if _has(text, w)]
-    return min(hits)[1] if hits else None
+    return min(hits)[2] if hits else None
 
 
 @dataclass
@@ -130,6 +138,9 @@ def parse_edit(message: str) -> EditRequest | None:
     wall = _first(t, WALL_WORDS)
     if (kind is None or kind == "add") and category and wall:
         kind = "move"  # "السرير على جدار الشباك", "ابي السرير جنب الشباك"
+    elif (kind is None or kind == "add") and category and any(_has(t, w) for w in ANOTHER_WORDS) \
+            and not any(_has(t, w) for w in ADD_VERBS):
+        kind = "another"  # "بدّل السرير", "ابي سرير ثاني", "swap the sofa for another one"
     elif kind in (None, "add") and category and any(_has(t, w) for w in CHANGE_WORDS):
         kind = "change"  # "غيّر الدولاب", "ابي اغير السرير": cheaper, bigger or smaller? ask
     if kind == "add" and category is None:
@@ -138,7 +149,7 @@ def parse_edit(message: str) -> EditRequest | None:
         return None
     if kind == "remove" and category is None:
         return None
-    if kind in ("bigger", "smaller") and category is None:
+    if kind in ("bigger", "smaller", "another") and category is None:
         return None
     return EditRequest(kind, category, wall) if kind else None
 
@@ -501,6 +512,46 @@ def _swap_to(room: Room, d: dict, req: EditRequest, catalog) -> Proposal:
     return Proposal("swap", reply, changes, _to_room(room, res), True)
 
 
+def _another(room: Room, d: dict, req: EditRequest, catalog) -> Proposal:
+    """Another product for a piece, no direction: the next one in matching's ranking (after the
+    current piece, then from the top), within what is left of the budget; the same size class first,
+    so a double bed stays double when the catalog has one. Solved like every swap."""
+    cat = req.category
+    i = _index(d, cat)
+    if i is None:
+        return Proposal("another", f"There is no {_name(cat)} in your room.")
+    owned = _owned(d)
+    if i in owned:
+        return Proposal("another", f"The {_name(cat)} is one of your own pieces: I keep it.")
+    cur = d["items"][i]
+    limit = room.intake.budget_sar if room.intake else None
+    others = sum(it["price_sar"] for k, it in enumerate(d["items"]) if k != i and k not in owned)
+    max_price = None if limit is None else limit - others
+    if max_price is not None and max_price <= 0:
+        return Proposal("another", f"The other pieces already use your whole budget: no room for another {_name(cat)}.")
+    ranked = _ranked(catalog, room, cat, max_price_sar=max_price)
+    ids = [p["product_id"] for p in ranked]
+    k = ids.index(cur["product_id"]) if cur["product_id"] in ids else -1
+    order = [p for p in ranked[k + 1:] + ranked[:max(k, 0)] if p["product_id"] != cur["product_id"]]
+    pool = [p for p in order if _similar(p, cur)] + [p for p in order if not _similar(p, cur)]
+    if not pool:
+        return Proposal("another", f"The catalog has no other {_name(cat)} within your budget.")
+    for p in pool[:MAX_TRIES]:
+        trial = dict(d, items=[dict(x) for x in d["items"]])
+        trial["items"][i] = _item_from(p, "Swapped on your request: another option")
+        res = _solve_keeping_others(trial, {i})
+        if res["room"]["checks"]["all_rules_pass"]:
+            diff = cur["price_sar"] - p["price_sar"]
+            money = f"saves {diff:.0f} SAR" if diff > 0 else f"costs {-diff:.0f} SAR more" if diff < 0 else "same price"
+            new = res["room"]["items"][i]
+            changes = [ProposedChange(op="swap", product_id=cur["product_id"], new_product_id=p["product_id"],
+                                      **_pose(new))] + _moves(trial, res["room"], skip=p["product_id"])
+            reply = (f"Another {_name(cat)}: {p['name'] or p['product_id']} ({p['w_cm']:.0f} x {p['d_cm']:.0f} cm, "
+                     f"{money}). {_status(res)}")
+            return Proposal("another", reply, changes, _to_room(room, res), True)
+    return Proposal("another", f"No other {_name(cat)} in the catalog fits your room.")
+
+
 def _add_product(room: Room, d: dict, p: dict, kind: str) -> Proposal:
     trial = dict(d, items=d["items"] + [_item_from(p, "Chosen by you")])
     res = _solve_keeping_others(trial, {len(d["items"])})
@@ -551,9 +602,10 @@ def _space(room: Room, d: dict) -> Proposal:
     return Proposal("space", f"The walkway is already as wide as this room allows ({now:.0f} cm).")
 
 
-KINDS = ("move", "remove", "add", "cheaper", "bigger", "smaller", "cozy", "space", "swap")
+KINDS = ("move", "remove", "add", "cheaper", "bigger", "smaller", "another", "cozy", "space", "swap")
 WALLS = ("north", "south", "east", "west", "window", "door")
 HELP = ("I can move a piece to a wall, remove or add a piece, find a cheaper, bigger or smaller one, "
+        "show another option for a piece, "
         "make the room cozier, or widen the walkway.")
 
 
@@ -573,7 +625,7 @@ def propose_request(room: Room, req: EditRequest, catalog: list[dict] | None = N
     """An already understood request (from parse_edit, or from the Coordinator agent's tool call)."""
     if req.kind not in KINDS:
         return Proposal("unknown", f"I cannot do {req.kind!r}. {HELP}")
-    needs_category = {"move", "remove", "add", "bigger", "smaller"}
+    needs_category = {"move", "remove", "add", "bigger", "smaller", "another"}
     if req.kind in needs_category and not req.category:
         return Proposal(req.kind, f"Which piece? {HELP}")
     if req.kind == "swap" and not req.product_id:
@@ -592,6 +644,8 @@ def propose_request(room: Room, req: EditRequest, catalog: list[dict] | None = N
         return _add(room, d, req.category, catalog)
     if req.kind in ("cheaper", "bigger", "smaller"):
         return _swap(room, d, req, catalog)
+    if req.kind == "another":
+        return _another(room, d, req, catalog)
     if req.kind == "cozy":
         return _cozy(room, d, catalog)
     if req.kind == "swap":

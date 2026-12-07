@@ -1,13 +1,11 @@
 'use client';
 
 import dynamic from 'next/dynamic';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
 import PlanView from '../PlanView';
 import { CATEGORY_COLORS, ITEMS, itemTotal, money, TOTAL } from '../state';
-// Screen 6 (Raghad)
-import EditChat from '../EditChat';
 import s from '../flow.module.css';
 
 const RoomView3D = dynamic(() => import('../RoomView3D'), { ssr: false });
@@ -15,30 +13,17 @@ const RoomView3D = dynamic(() => import('../RoomView3D'), { ssr: false });
 /**
  * Step 6 · the finished design: 3D, render, plan + the pieces.
  * Real rooms (Raghad): plan, 3D and pieces come from backendRoom (GET /rooms/{id} after the design run);
- * changes go through the edit chat (POST /edit, then the user's yes on /edit/confirm).
+ * changes go through the assistant (POST /edit, then the user's yes on /edit/confirm).
  * Sample rooms: the mock pieces, changes through the assistant.
  * Render tab: Basma (POST /rooms/{id}/render).
  */
-export default function StepResult({ st, set, lang, openChat }: StepProps) {
+export default function StepResult({ st, lang, openChat, askEdit }: StepProps) {
   const t = useTranslations('design');
   const c = useTranslations('common');
   const views = t.raw('views') as string[];
   const [view, setView] = useState(1);
   // Screen 6 (Raghad)
   const room = st.backendRoom;
-  const [draft, setDraft] = useState('');
-  /** the edit chat opens from "Ask for a change" (or "Swap"), under the original bar */
-  const [chatOpen, setChatOpen] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
-  const askEdit = (text = '') => {
-    if (text) setDraft(text);
-    setChatOpen(true);
-    // after the chat has rendered
-    window.setTimeout(() => {
-      input.current?.focus();
-      input.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 0);
-  };
 
   const items = room?.items ?? [];
   const total = room ? room.budget?.total_sar ?? items.reduce((a, it) => a + it.price_sar, 0) : TOTAL;
@@ -119,14 +104,9 @@ export default function StepResult({ st, set, lang, openChat }: StepProps) {
 
       <div className={s.bar}>
         <span className={s.small} style={{ fontSize: 14 }}>{t('changeHint')}</span>
-        {/* Screen 6 (Raghad): real rooms open the edit chat; sample rooms keep the assistant */}
+        {/* Screen 6 (Raghad): real rooms open the assistant in edit mode; sample rooms keep the plain assistant */}
         <button type="button" className={s.goldBtn} onClick={room ? () => askEdit() : openChat}>{t('askChange')}</button>
       </div>
-
-      {/* Screen 6 (Raghad): the change is applied only after the user's yes. */}
-      {room && chatOpen && (
-        <EditChat room={room} lang={lang} onRoom={(r) => set({ backendRoom: r })} text={draft} setText={setDraft} inputRef={input} />
-      )}
     </div>
   );
 }

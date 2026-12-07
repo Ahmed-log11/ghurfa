@@ -64,6 +64,16 @@ def room() -> Room:
     ("غير الدولاب لواحد أرخص", "cheaper", "wardrobe", None),
     ("بدّل السرير بأصغر", "smaller", "bed", None),
     ("غير مكان السرير للشباك", "move", "bed", "window"),
+    # "another option" (Shaden): a different product, no direction
+    ("بدّل السرير", "another", "bed", None),
+    ("ابي سرير ثاني", "another", "bed", None),
+    ("خيار آخر للكنبة", "another", "sofa", None),
+    ("swap the sofa for another one", "another", "sofa", None),
+    ("add another rug", "add", "rug", None),
+    # the Swap button's sentence (frontend swapAsk), for pieces whose name holds another piece's
+    ("استبدل طاولة تلفاز بقطعة أخرى", "another", "tv_unit", None),
+    ("Swap the Desk chair for another one", "another", "desk_chair", None),
+    ("استبدل كرسي مكتب بقطعة أخرى", "another", "desk_chair", None),
 ])
 def test_requests_are_read(message, kind, category, wall):
     req = parse_edit(message)
@@ -78,6 +88,31 @@ def test_unclear_requests_are_not_guessed(message):
 def test_change_without_a_direction_asks_which_way(room):
     p = propose_edit(room, "غيّر الدولاب", CATALOG)
     assert p.kind == "change" and not p.requires_confirmation and "cheaper, bigger or smaller wardrobe" in p.reply
+
+
+def test_another_option_is_the_next_bed_in_the_ranking(room):
+    before = room.model_dump()
+    p = propose_edit(room, "بدّل السرير", CATALOG)
+    assert room.model_dump() == before  # nothing changes before confirmation
+    first = p.changes[0]
+    assert p.kind == "another" and p.requires_confirmation and p.all_rules_pass
+    assert (first.op, first.product_id) == ("swap", "p_0001")
+    assert first.new_product_id in ("p_0011", "p_0012")  # a double bed, never the single p_0013
+    bed = next(i for i in p.room.items if i.category == "bed")
+    assert bed.product_id == first.new_product_id and "Another bed" in p.reply
+
+
+def test_another_option_stays_within_the_budget(room):
+    others = sum(i.price_sar for i in room.items if i.category != "bed")
+    tight = room.model_copy(update={"intake": room.intake.model_copy(update={"budget_sar": others + 2000})})
+    p = propose_edit(tight, "another bed", CATALOG)
+    assert all(c.new_product_id != "p_0012" for c in p.changes)  # 4599 SAR is over what is left
+
+
+def test_another_option_never_swaps_the_users_own_piece(room):
+    owned = room.model_copy(update={"intake": room.intake.model_copy(update={"keep_items": ["p_0001"]})})
+    p = propose_edit(owned, "بدّل السرير", CATALOG)
+    assert not p.requires_confirmation and "your own" in p.reply
 
 
 def test_unclear_request_gets_help_and_nothing_to_confirm(room):
