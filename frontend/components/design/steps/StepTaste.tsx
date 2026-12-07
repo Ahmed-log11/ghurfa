@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { useEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { useTranslations } from 'next-intl';
 import { errorText, getShades, getTaste, saveIntake, savePalette, suggestPalettes, uploadInspiration } from '@/lib/api';
 import type { SuggestResponse } from '@/lib/api';
@@ -41,20 +41,24 @@ const BANDS: Band[] = ['light', 'mid', 'dark'];
 /** st.paletteSaved for a palette picked from the agent's suggestions (no PALETTES index). Continue only checks != null. */
 const CUSTOM_PALETTE = -1;
 
+/** Dark marks read better than light ones on this colour (WCAG relative luminance). */
+function isLight(hex: string): boolean {
+  const [r, g, b] = [1, 3, 5].map((i) => {
+    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.2;
+}
+
 /** Mock rooms (no backend): shades by mixing with white / black, light to dark. */
 function mockShades(hex: string): string[] {
   const rgb = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-  return [0.85, 0.6, 0.3, 0, -0.3, -0.5, -0.7].map((k) => '#' + rgb
-    .map((v) => Math.round(k >= 0 ? v + (255 - v) * k : v * (1 + k)).toString(16).padStart(2, '0'))
+  return [0.85, 0.6, 0.3, 0, -0.3, -0.5, -0.7].map((f) => '#' + rgb
+    .map((v) => Math.round(f >= 0 ? v + (255 - v) * f : v * (1 + f)).toString(16).padStart(2, '0'))
     .join('').toUpperCase());
 }
 
-/** A small round swatch. */
-const dot = (hex: string, size: number): CSSProperties => ({
-  width: size, height: size, borderRadius: '50%', background: hex, border: '1px solid var(--line)', display: 'block', flex: 'none',
-});
-
-// ---------- Style choice (words only): saved as intake.style_lead (POST /intake), the style the Stylist leads with ----------
+// ---------- Style (saved as intake.style_lead, POST /intake): the style the Stylist leads with ----------
 
 type StyleKey = 'modern' | 'classic' | 'minimal';
 /** choice -> the closest backend StyleTag (backend/schemas/room.py) */
@@ -64,12 +68,39 @@ const STYLES: { key: StyleKey; tag: StyleTag }[] = [
   { key: 'minimal', tag: 'minimal' },
 ];
 
+/** What the taste card shows while the pointer (or keyboard focus) rests on an option. */
+type Preview = { colors?: string[]; style?: StyleTag };
+type SectionState = 'active' | 'done' | 'locked' | 'open';
+
+/** One numbered part of the step, on a thread that links 1 → 2 → 3. */
+function Section({ n, state, title, sub, tag, action, children }: {
+  n: number; state: SectionState; title: string; sub?: string; tag?: string; action?: ReactNode; children: ReactNode;
+}) {
+  return (
+    <section className={s.tasteSection} data-state={state} aria-labelledby={`taste-sec-${n}`}>
+      <span className={s.tasteNode} aria-hidden="true">{state === 'done' ? '✓' : n}</span>
+      <div className={s.tasteSecBody}>
+        <header className={s.tasteSecHead}>
+          <div className={s.tasteSecText}>
+            <h2 id={`taste-sec-${n}`} className={s.tasteSecTitle}>{title}</h2>
+            {sub && <p className={s.tasteSecSub}>{sub}</p>}
+          </div>
+          {tag && <span className={s.tasteSecTag}>{tag}</span>}
+          {action}
+        </header>
+        {children}
+      </div>
+    </section>
+  );
+}
+
 /**
- * Step 4 · colours + style (words) + inspiration images (taste is Ahmed's area). Images are data only.
+ * Step 4 · colours + style + inspiration images (taste is Ahmed's area). Images are data only.
  * Colours: the user picks a colour, then one of its shades (POST /taste/shades), then one of the 3 palettes
  * the palette agent suggests (POST /taste/suggest); that palette is saved (POST /taste/palette). The style
  * as intake.style_lead (POST /intake), images are uploaded when added (POST /taste/inspiration),
  * and the side card shows the backend's Style DNA.
+ * The taste card on the side shows the colour, palette or style the user points at before they pick it.
  * Mock rooms (no backendRoom) keep everything local.
  */
 export default function StepTaste({ st, set, lang }: StepProps) {
@@ -104,6 +135,10 @@ export default function StepTaste({ st, set, lang }: StepProps) {
   /** previews of the images the backend is reading now */
   const [reading, setReading] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  /** the option under the pointer: the taste card shows it before the user commits */
+  const [preview, setPreview] = useState<Preview | null>(null);
+  /** files are being dragged over the image board */
+  const [drag, setDrag] = useState(false);
   /** one taste call at a time: a palette saved while images are read could come back out of order */
   const locked = loading || st.tasteBusy;
 
@@ -121,7 +156,9 @@ export default function StepTaste({ st, set, lang }: StepProps) {
   const colourStep = base == null ? 0 : shade == null ? 1 : 2;
 
   // A short fade for each colour step (skipped when the user asks for less motion).
+  // The option that was under the pointer is gone, so the taste card drops its preview.
   useEffect(() => {
+    setPreview(null);
     const el = stepRef.current;
     if (!el || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     el.animate([{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'none' }], { duration: 220, easing: 'ease-out' });
@@ -138,7 +175,7 @@ export default function StepTaste({ st, set, lang }: StepProps) {
 
   const restart = () => {
     ask.current++;
-    setBase(null); setShadeList(null); setShade(null); setSuggest(null); setAgentBusy(false);
+    setBase(null); setShadeList(null); setShade(null); setSuggest(null); setAgentBusy(false); setPreview(null);
   };
 
   const pickBase = async (hex: string) => {
@@ -225,7 +262,7 @@ export default function StepTaste({ st, set, lang }: StepProps) {
     const images = Array.from(files).filter((f) => f.type.startsWith('image/'));
     if (!room) {
       const urls = images.map((f) => URL.createObjectURL(f));
-      set({ inspiration: [...st.inspiration, ...urls].slice(0, 12) });
+      set({ inspiration: [...st.inspiration, ...urls].slice(0, MAX_INSPIRATION) });
       return;
     }
     if (locked) return;
@@ -254,13 +291,15 @@ export default function StepTaste({ st, set, lang }: StepProps) {
     : st.paletteSaved === CUSTOM_PALETTE ? (st.styleDna?.palette ?? null)
     : PALETTES[st.paletteSaved];
   const picking = replay || !savedColours || savingPal != null;
+  const coloursDone = !picking && savedColours != null;
   const colourName = (hex: string) => {
     const c = COLOURS.find((x) => x.hex === hex.toUpperCase());
     return c ? t(`colourNames.${c.name}`) : hex;
   };
   const busy = room != null && locked;
   const chosenStyle = room ? (savingStyle ?? room.intake?.style_lead ?? null) : mockStyle;
-  const canAdd = !room || st.inspiration.length + reading.length < MAX_INSPIRATION;
+  const canAdd = st.inspiration.length + reading.length < MAX_INSPIRATION;
+  const canDrop = canAdd && !(room != null && locked);
   // st.tasteBusy without a palette save = images still being read (also after leaving and coming back)
   const readingNow = reading.length > 0 || (room != null && st.tasteBusy && savingPal == null && savingStyle == null);
 
@@ -270,124 +309,162 @@ export default function StepTaste({ st, set, lang }: StepProps) {
     ? (Object.entries(dna.styles) as [StyleTag, number][]).filter(([, w]) => w > 0).sort((a, b) => b[1] - a[1]).slice(0, 3)
     : [];
   const materials = dna ? dna.materials.slice(0, 4) : [];
-  const dnaEmpty = !dna || (topStyles.length === 0 && materials.length === 0 && dna.palette.length === 0);
 
-  // "Change colours" sits right under the side card, once a palette is chosen.
-  const changeColours = savedColours && !picking ? (
-    <div style={{ display: 'flex', justifyContent: 'center' }}>
-      <button type="button" className={s.lightBtn} disabled={busy} onClick={() => { restart(); setReplay(true); }}>{t('gameAgain')}</button>
-    </div>
-  ) : null;
+  // The taste card: the option under the pointer, else the colour being picked, else what is saved.
+  const restColours = savedColours ?? (!room ? PALETTES[st.palette] : dna && dna.palette.length > 0 ? dna.palette : null);
+  const pickingColour = picking ? (shade ?? base) : null;
+  const cardColours = preview?.colors ?? (pickingColour ? [pickingColour] : restColours);
+  const cardStyle: StyleTag | null = preview?.style ?? chosenStyle;
+  /** The three options have their own short names; a style_lead saved elsewhere shows its full name. */
+  const styleName = (tag: StyleTag) => {
+    const opt = STYLES.find((o) => o.tag === tag);
+    return opt ? t(`styleCards.${opt.key}`) : t(`styleTags.${tag}`);
+  };
+  const readDone = topStyles.length > 0 || materials.length > 0;
+
+  const previewOn = (p: Preview) => ({
+    onMouseEnter: () => setPreview(p),
+    onMouseLeave: () => setPreview(null),
+    onFocus: () => setPreview(p),
+    onBlur: () => setPreview(null),
+  });
+
+  const onDragOver = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault(); // also keeps the browser from opening a dropped image in the tab
+    if (canDrop) setDrag(true);
+  };
+  const onDragLeave = (e: DragEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag(false);
+  };
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    setDrag(false);
+    if (canDrop) addFiles(e.dataTransfer.files);
+  };
 
   return (
-    <div className={s.split}>
-      <div className={s.wide}>
-        <div className={s.group}>
-          <span className={s.label}>{t('palTitle')}</span>
-          {picking ? (
-            <>
-              <div ref={stepRef} aria-busy={agentBusy || savingPal != null}>
-                {colourStep === 0 && (
-                  // 1. the box with every colour
-                  <div className={s.card} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                    <span className={s.small}>{t('pickColour')}</span>
-                    {BANDS.map((band) => (
-                      <div key={band} style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                        {COLOURS.filter((c) => c.band === band).map((c) => (
-                          <button
-                            key={c.hex}
-                            type="button"
-                            disabled={busy}
-                            onClick={() => pickBase(c.hex)}
-                            style={{ font: 'inherit', color: 'var(--text)', background: 'transparent', border: 0, padding: 4, width: 76, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, cursor: 'pointer' }}
-                          >
-                            <span style={dot(c.hex, 46)} />
-                            <span className={s.small} style={{ textAlign: 'center' }}>{t(`colourNames.${c.name}`)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    ))}
-                  </div>
-                )}
+    <div className={s.tasteRoot}>
+      <div className={s.tasteLayout}>
+        <div className={s.tasteMain}>
+          {/* 1 · colours */}
+          <Section
+            n={1}
+            state={picking ? 'active' : 'done'}
+            title={t('tasteUi.secColours')}
+            action={coloursDone ? (
+              <button type="button" className={s.tasteTextBtn} disabled={busy} onClick={() => { restart(); setReplay(true); }}>{t('tasteUi.change')}</button>
+            ) : undefined}
+          >
+            {picking ? (
+              <>
+                <div ref={stepRef} aria-busy={agentBusy || savingPal != null}>
+                  {colourStep === 0 && (
+                    // 1. the box with every colour: one row each for light, mid and dark
+                    <div className={s.tasteBands}>
+                      <p className={s.tastePrompt}>{t('tasteUi.chooseColour')}</p>
+                      {BANDS.map((band) => (
+                        <div key={band} className={s.tasteBand}>
+                          <div className={s.tastePaints}>
+                            {COLOURS.filter((c) => c.band === band).map((c) => (
+                              <button key={c.hex} type="button" className={s.tastePaint} disabled={busy} onClick={() => pickBase(c.hex)} {...previewOn({ colors: [c.hex] })}>
+                                <span className={s.tastePaintChip} style={{ backgroundColor: c.hex }} />
+                                <span className={s.tastePaintName}>{t(`colourNames.${c.name}`)}</span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  )}
 
-                {colourStep === 1 && (
-                  // 2. every shade of that colour
-                  <div className={s.card} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                    <span className={s.small}>{t('pickShade', { colour: colourName(base!) })}</span>
-                    {shadeList == null ? (
-                      <p className={s.note} role="status">{t('shadesLoading')}</p>
-                    ) : (
-                      <div style={{ display: 'flex', borderRadius: 14, overflow: 'hidden', height: 96 }}>
-                        {shadeList.map((c) => (
-                          <button
-                            key={c}
-                            type="button"
-                            aria-label={c === base ? t('shadeYours', { colour: colourName(c) }) : t('shadePick')}
-                            disabled={busy}
-                            onClick={() => pickShade(c)}
-                            style={{ flex: 1, background: c, border: 0, cursor: 'pointer', position: 'relative' }}
-                          >
-                            {c === base && <span style={{ ...dot('var(--text)', 8), position: 'absolute', bottom: 8, insetInlineStart: 'calc(50% - 4px)', border: 0 }} />}
-                          </button>
-                        ))}
+                  {colourStep === 1 && (
+                    // 2. every shade of that colour
+                    <div className={s.tasteStack}>
+                      <p className={s.tastePrompt}>{t('tasteUi.chooseShade', { colour: colourName(base!) })}</p>
+                      {shadeList == null ? (
+                        <div className={s.tasteShadeGhost} role="status" aria-label={t('shadesLoading')} />
+                      ) : (
+                        <div className={s.tasteShades}>
+                          {shadeList.map((c) => {
+                            const yours = c.toUpperCase() === base!.toUpperCase();
+                            return (
+                              <button
+                                key={c}
+                                type="button"
+                                className={s.tasteShade}
+                                style={{ backgroundColor: c, color: isLight(c) ? '#1E2516' : '#F4F2EC' }}
+                                aria-label={yours ? t('shadeYours', { colour: colourName(c) }) : t('shadePick')}
+                                disabled={busy}
+                                onClick={() => pickShade(c)}
+                                {...previewOn({ colors: [c] })}
+                              >
+                                {yours && <span className={s.tasteShadeMark} />}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {colourStep === 2 && (
+                    // 3. the palette agent's palettes for that shade: colours only, no words on them
+                    agentBusy || suggest == null ? (
+                      <div className={s.tasteStack} role="status">
+                        <p className={s.tastePrompt}><span className={s.tasteOrb} aria-hidden="true" />{t('tasteUi.agentLoading')}</p>
+                        <div className={s.tasteCards} aria-hidden="true">{[0, 1, 2].map((i) => <div key={i} className={s.tasteCardGhost} />)}</div>
+                        <p className={s.tasteHint}>{t('tasteUi.agentLoadingSub')}</p>
                       </div>
+                    ) : (
+                      <div className={s.tasteStack}>
+                        <p className={s.tastePrompt}>{t('tasteUi.palettesTitle')}</p>
+                        <div className={s.tasteCards}>
+                          {suggest.palettes.map((p, i) => (
+                            <button
+                              key={p.name + i}
+                              type="button"
+                              className={s.tastePlate}
+                              aria-label={p.name}
+                              aria-pressed={savingPal === i}
+                              aria-busy={savingPal === i}
+                              disabled={busy}
+                              onClick={() => pickPalette(i)}
+                              {...previewOn({ colors: p.colors })}
+                            >
+                              {p.colors.map((c, j) => <span key={c + j} style={{ backgroundColor: c }} />)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )
+                  )}
+                </div>
+
+                {/* Back: one colour step back. Changing a saved palette: keep the old one. */}
+                {savingPal == null && (base != null || (replay && savedColours)) && (
+                  <div className={s.tasteRow}>
+                    {base != null && <button type="button" className={s.tasteTextBtn} disabled={busy} onClick={back}>{t('gameBack')}</button>}
+                    {replay && savedColours && (
+                      <button type="button" className={s.tasteTextBtn} disabled={busy} onClick={() => { restart(); setReplay(false); }}>{t('tasteUi.keepOld')}</button>
                     )}
                   </div>
                 )}
-
-                {colourStep === 2 && (
-                  // 3. the palette agent's palettes for that shade
-                  agentBusy || suggest == null ? (
-                    <div className={s.viewBanner} role="status">
-                      <span>{t('agentLoading')}</span>
-                      <span className={s.small}>{t('agentLoadingSub')}</span>
-                    </div>
-                  ) : (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                      <span className={s.small}>{t('agentTitle')}</span>
-                      <div className={s.palettes}>
-                        {suggest.palettes.map((p, i) => (
-                          <button
-                            key={p.name + i}
-                            type="button"
-                            className={s.palette}
-                            aria-label={p.name}
-                            aria-pressed={savingPal === i}
-                            aria-busy={savingPal === i}
-                            disabled={busy}
-                            onClick={() => pickPalette(i)}
-                          >
-                            <span className={s.swatches}>{p.colors.map((c, k) => <span key={c + k} style={{ background: c }} />)}</span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )
-                )}
+              </>
+            ) : (
+              <div className={s.tasteSaved} aria-label={t('gameDone')}>
+                {savedColours!.map((c, i) => <span key={c + i} style={{ backgroundColor: c }} />)}
               </div>
-              {/* Back: one colour step back. Cancel: start over, or keep the saved colours when changing them. */}
-              {(base != null || (replay && savedColours)) && savingPal == null && (
-                <div style={{ display: 'flex', gap: 10 }}>
-                  {base != null && (
-                    <button type="button" className={s.lightBtn} disabled={busy} onClick={back}>{t('gameBack')}</button>
-                  )}
-                  <button type="button" className={s.lightBtn} disabled={busy} onClick={() => { restart(); setReplay(false); }}>{t('gameCancel')}</button>
-                </div>
-              )}
-            </>
-          ) : (
-            <>
-              <div className={s.swatches} style={{ height: 46, maxWidth: 320 }} aria-label={t('gameDone')}>
-                {savedColours!.map((c, k) => <span key={c + k} style={{ background: c }} />)}
-              </div>
-            </>
-          )}
-        </div>
+            )}
+          </Section>
 
-        {/* the style comes after the colours */}
-        {savedColours && !picking && (
-          <div className={s.group}>
-            <span className={s.label}>{t('styleTitle')}</span>
+          {/* 2 · style: comes after the colours */}
+          <Section
+            n={2}
+            state={!coloursDone ? 'locked' : chosenStyle ? 'done' : 'active'}
+            title={t('tasteUi.secStyle')}
+            sub={coloursDone ? undefined : t('tasteUi.secStyleLocked')}
+            tag={t('tasteUi.optional')}
+          >
             <div className={s.chips}>
               {STYLES.map(({ key, tag }) => (
                 <button
@@ -396,110 +473,124 @@ export default function StepTaste({ st, set, lang }: StepProps) {
                   className={s.chip}
                   aria-pressed={chosenStyle === tag}
                   aria-busy={savingStyle === tag}
-                  disabled={room != null && locked}
+                  disabled={!coloursDone || (room != null && locked)}
                   onClick={() => pickStyle(tag)}
+                  {...previewOn({ style: tag })}
                 >
                   {t(`styleCards.${key}`)}
                 </button>
               ))}
             </div>
-            <p className={s.note}>{t('styleNote')}</p>
-          </div>
-        )}
+            {coloursDone && <p className={s.tasteHint}>{t('tasteUi.styleNote')}</p>}
+          </Section>
 
-        <div className={s.group}>
-          <span className={s.label}>{t('inspTitle')}</span>
-          {SHOW_PIN_LINKS && (
-            <form className={s.pinRow} onSubmit={(e) => { e.preventDefault(); addLink(); }}>
-              <label htmlFor="pin" className={s.srOnly}>{t('pinPh')}</label>
-              <input id="pin" className={s.textInput} dir="ltr" value={link} onChange={(e) => { setLink(e.target.value); setMsg(null); }} placeholder={t('pinPh')} />
-              <button type="submit" className={s.lightBtn}>{t('add')}</button>
-            </form>
-          )}
-          {msg && <p className={s.note} role="status">{msg}</p>}
-          <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
-          <div className={s.insp} aria-busy={readingNow}>
-            {st.inspiration.map((src, i) => (
-              <div key={src + i} className={s.inspItem}>
-                <img src={src} alt={t('inspAlt')} className={s.wallImg} />
-                {/* Uploaded images stay: there is no route to delete one (like the wall photos on step 1). */}
-                {!room && (
-                  <button type="button" className={s.xBtn} aria-label={t('remove')} onClick={() => set({ inspiration: st.inspiration.filter((_, j) => j !== i) })}>×</button>
+          {/* 3 · inspiration images */}
+          <Section
+            n={3}
+            state={st.inspiration.length > 0 ? 'done' : coloursDone && chosenStyle ? 'active' : 'open'}
+            title={t('tasteUi.secInsp')}
+            tag={st.inspiration.length > 0 ? t('tasteUi.count', { n: st.inspiration.length, max: MAX_INSPIRATION }) : t('tasteUi.optional')}
+          >
+            {SHOW_PIN_LINKS && (
+              <form className={s.pinRow} onSubmit={(e) => { e.preventDefault(); addLink(); }}>
+                <label htmlFor="pin" className={s.srOnly}>{t('pinPh')}</label>
+                <input id="pin" className={s.textInput} dir="ltr" value={link} onChange={(e) => { setLink(e.target.value); setMsg(null); }} placeholder={t('pinPh')} />
+                <button type="submit" className={s.lightBtn}>{t('add')}</button>
+              </form>
+            )}
+            {msg && <p className={s.note} role="status">{msg}</p>}
+            <input ref={file} type="file" accept="image/*" multiple hidden onChange={(e) => { addFiles(e.target.files); e.target.value = ''; }} />
+            <div
+              className={s.tasteBoard}
+              data-drag={drag || undefined}
+              data-empty={st.inspiration.length + reading.length === 0 || undefined}
+              aria-busy={readingNow}
+              onDragOver={onDragOver}
+              onDragLeave={onDragLeave}
+              onDrop={onDrop}
+            >
+              {canAdd && (
+                <button type="button" className={s.tasteDrop} disabled={room != null && locked} onClick={() => file.current?.click()}>
+                  <span className={s.tasteDropIcon} aria-hidden="true">+</span>
+                  <span className={s.tasteDropText}>
+                    <span className={s.tasteDropTitle}>{t('tasteUi.dropTitle')}</span>
+                    <span className={s.tasteDropSub}>{t('tasteUi.dropSub')}</span>
+                  </span>
+                </button>
+              )}
+              {st.inspiration.map((src, i) => (
+                <figure key={src + i} className={s.tasteTile}>
+                  <img src={src} alt={t('inspAlt')} className={s.tasteTileImg} />
+                  {/* Uploaded images stay: there is no route to delete one (like the wall photos on step 1). */}
+                  {!room && (
+                    <button type="button" className={s.xBtn} aria-label={t('remove')} onClick={() => set({ inspiration: st.inspiration.filter((_, j) => j !== i) })}>×</button>
+                  )}
+                </figure>
+              ))}
+              {reading.map((src) => (
+                <figure key={src} className={`${s.tasteTile} ${s.tasteTileReading}`}>
+                  <img src={src} alt={t('inspAlt')} className={s.tasteTileImg} />
+                  <span className={s.tasteScan} aria-hidden="true" />
+                  <span className={s.tasteTileLabel}>{t('tasteUi.reading')}</span>
+                </figure>
+              ))}
+            </div>
+            {readingNow && <p className={s.tasteHint} role="status">{t('inspReading')} {t('inspReadingSub')}</p>}
+            <p className={s.tasteHint}>{t('dataNote')}</p>
+          </Section>
+
+          {err && <p className={s.error} role="alert">{err}</p>}
+        </div>
+
+        <aside className={s.tasteSide}>
+          <div className={s.tasteCard}>
+            <span className={s.tasteCardTitle}>{t('tasteUi.yourTaste')}</span>
+            {cardColours ? (
+              <div className={s.tasteCardPal}>{cardColours.map((c, i) => <span key={c + i} style={{ backgroundColor: c }} />)}</div>
+            ) : (
+              <div className={`${s.tasteCardPal} ${s.tasteCardEmpty}`}>{t('tasteUi.noColours')}</div>
+            )}
+            <div className={s.tasteCardStyle}>
+              <span className={s.small}>{t('tasteUi.secStyle')}</span>
+              <span>{cardStyle ? styleName(cardStyle) : t('tasteUi.notYet')}</span>
+            </div>
+
+            <hr className={s.tasteRule} />
+            <span className={s.tasteCardTitle}>{t('readTitle')}</span>
+            {!room ? (
+              // MOCK rooms only: sample words
+              <div className={s.chips}>{(t.raw('tags') as string[]).map((tag) => <span key={tag} className={s.tag}>{tag}</span>)}</div>
+            ) : loading ? (
+              <p className={s.note} role="status">{t('readLoading')}</p>
+            ) : !readDone ? (
+              <p className={s.note}>{t('tasteUi.readHint')}</p>
+            ) : (
+              <>
+                {topStyles.length > 0 && (
+                  <div className={s.tasteDnaBlock}>
+                    <span className={s.small}>{t('readStyles')}</span>
+                    <ul className={s.tasteBars}>
+                      {topStyles.map(([tag, w]) => (
+                        <li key={tag}>
+                          <span className={s.tasteBarTop}><span>{t(`styleTags.${tag}`)}</span><span className={s.tasteBarPct}>{Math.round(w * 100)}%</span></span>
+                          <span className={s.tasteBarTrack}><span className={s.tasteBarFill} style={{ width: `${Math.round(w * 100)}%` }} /></span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
-              </div>
-            ))}
-            {reading.map((src) => (
-              <div key={src} className={s.inspItem} style={{ opacity: 0.45 }}>
-                <img src={src} alt={t('inspAlt')} className={s.wallImg} />
-              </div>
-            ))}
-            {canAdd && (
-              <button
-                type="button"
-                className={s.wallSlot}
-                style={{ height: 128, background: 'transparent', font: 'inherit', ...(room && locked ? { opacity: 0.5, cursor: 'wait' } : null) }}
-                disabled={room != null && locked}
-                onClick={() => file.current?.click()}
-              >
-                + {t('upload')}
-              </button>
+                {materials.length > 0 && (
+                  <div className={s.tasteDnaBlock}>
+                    <span className={s.small}>{t('readMaterials')}</span>
+                    {/* free text from the vision model: data, shown as is */}
+                    <div className={s.chips}>{materials.map((m, i) => <span key={m + i} className={s.tag}>{m}</span>)}</div>
+                  </div>
+                )}
+              </>
             )}
           </div>
-          {readingNow && (
-            <div className={s.viewBanner} role="status">
-              <span>{t('inspReading')}</span>
-              <span className={s.small}>{t('inspReadingSub')}</span>
-            </div>
-          )}
-          {err && <p className={s.error} role="alert">{err}</p>}
-          <p className={s.note}>{t('dataNote')}</p>
-        </div>
+        </aside>
       </div>
-
-      <aside className={s.side} style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div className={s.card}>
-          <span className={s.label}>{t('readTitle')}</span>
-          {!room ? (
-            <>
-              <div className={s.swatches} style={{ height: 70, borderRadius: 14 }}>
-                {(mockPal ?? PALETTES[st.palette]).map((c) => <span key={c} style={{ background: c }} />)}
-              </div>
-              {/* MOCK rooms only: sample words */}
-              <div className={s.chips}>{(t.raw('tags') as string[]).map((tag) => <span key={tag} className={s.tag}>{tag}</span>)}</div>
-            </>
-          ) : loading ? (
-            <p className={s.note} role="status">{t('readLoading')}</p>
-          ) : dnaEmpty ? (
-            <p className={s.note}>{t('readEmpty')}</p>
-          ) : (
-            <>
-              {dna!.palette.length > 0 && (
-                <div className={s.swatches} style={{ height: 70, borderRadius: 14 }}>
-                  {dna!.palette.map((c, k) => <span key={c + k} style={{ background: c }} />)}
-                </div>
-              )}
-              {topStyles.length > 0 && (
-                <>
-                  <span className={s.small}>{t('readStyles')}</span>
-                  <div className={s.chips}>
-                    {topStyles.map(([tag, w]) => (
-                      <span key={tag} className={s.tag}>{t(`styleTags.${tag}`)} · {Math.round(w * 100)}%</span>
-                    ))}
-                  </div>
-                </>
-              )}
-              {materials.length > 0 && (
-                <>
-                  <span className={s.small}>{t('readMaterials')}</span>
-                  {/* free text from the vision model: data, shown as is */}
-                  <div className={s.chips}>{materials.map((m, k) => <span key={m + k} className={s.tag}>{m}</span>)}</div>
-                </>
-              )}
-            </>
-          )}
-        </div>
-        {changeColours}
-      </aside>
     </div>
   );
 }
