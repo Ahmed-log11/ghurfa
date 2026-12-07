@@ -168,7 +168,7 @@
     ],
     "noGuess": "Sizes come from you. Photos only tell us where the doors and windows are",
     "photos": "Wall photos · 2 to 4",
-    "wallNames": ["North wall", "East wall", "South wall", "West wall"],
+    "wallNames": ["First wall", "Second wall", "Third wall", "Fourth wall"],
     "wallAdd": "{wall} · Add photo",
     "removePhoto": "Remove {wall} photo",
     "uploaded": "Uploaded",
