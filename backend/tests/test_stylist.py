@@ -786,3 +786,38 @@ def test_fit_request_only_offers_smaller_pieces(room, tmp_path, monkeypatch):
     monkeypatch.setattr(selection, "try_product", lambda *a, **k: {"fits": False, "failed": ["x"], "room": {}})
     ans = answer_fit_request(room, FitRequestIn(item_index=0, category="bed", max_w_cm=200, max_d_cm=220))
     assert ans.product_id == "p_3002"
+
+
+# --- test mode (GHURFA_NO_TRELLIS=1): no pick without a 3D model when one with a model fits ---
+
+def test_test_mode_refuses_a_pick_with_no_3d_model(room, monkeypatch):
+    from ml.vision import product_to_3d as p3d
+    bed = next(p["product_id"] for p in GOOD if p["product_id"] == "p_0001")
+    monkeypatch.setenv("GHURFA_NO_TRELLIS", "1")
+    monkeypatch.setattr(p3d, "modelled_ids", lambda: {pk["product_id"] for pk in GOOD} - {bed})
+    assert check_selection(room, picks(GOOD)).ok                    # the only bed has no model: allowed
+
+
+def test_test_mode_accepts_picks_that_all_have_a_model(room, monkeypatch):
+    from ml.vision import product_to_3d as p3d
+    monkeypatch.setenv("GHURFA_NO_TRELLIS", "1")
+    monkeypatch.setattr(p3d, "modelled_ids", lambda: {pk["product_id"] for pk in GOOD})
+    assert check_selection(room, picks(GOOD)).ok
+
+
+def test_test_mode_asks_for_the_bed_that_has_a_model(room, monkeypatch, tmp_path):
+    import csv as _csv
+    from ml.vision import product_to_3d as p3d
+    rows = list(_csv.DictReader(open(MOCK_CATALOG, encoding="utf-8")))
+    bed = next(r for r in rows if r["product_id"] == "p_0001")
+    rows.append(dict(bed, product_id="p_0098"))                   # the same bed, with a 3D model
+    path = tmp_path / "two_beds.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = _csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    use_catalog(path)
+    monkeypatch.setenv("GHURFA_NO_TRELLIS", "1")
+    monkeypatch.setattr(p3d, "modelled_ids", lambda: {"p_0098"} | {pk["product_id"] for pk in GOOD} - {"p_0001"})
+    problems = check_selection(room, picks(GOOD)).problems
+    assert any("p_0001: test mode" in p and "p_0098" in p for p in problems)

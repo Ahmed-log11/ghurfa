@@ -46,6 +46,8 @@ ErrorCode = Literal[
     "unauthorized",         # missing, invalid or expired token
     "invalid_credentials",  # sign-in with a wrong email or password
     "email_taken",          # sign-up with an email that already has an account
+    "invalid_google_token",  # POST /auth/google: bad or expired token, wrong audience, email not verified
+    "google_disabled",       # POST /auth/google while GOOGLE_CLIENT_ID is not set
 ]
 
 
@@ -137,6 +139,12 @@ class SignInRequest(ApiModel):
         return self
 
 
+class GoogleSignInRequest(ApiModel):
+    """POST /auth/google. `credential` is the ID token from Google Identity Services."""
+
+    credential: str = Field(min_length=1, max_length=8192)
+
+
 class User(BaseModel):
     """GET /auth/me. Never includes the password hash."""
 
@@ -147,7 +155,7 @@ class User(BaseModel):
 
 
 class AuthResponse(BaseModel):
-    """POST /auth/signup and /auth/signin. Send the token as `Authorization: Bearer <token>`."""
+    """POST /auth/signup, /auth/signin and /auth/google. Send the token as `Authorization: Bearer <token>`."""
 
     token: str
     token_type: Literal["bearer"] = "bearer"

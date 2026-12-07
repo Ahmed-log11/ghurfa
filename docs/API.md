@@ -140,6 +140,7 @@ Owned items (`intake.keep_items`) are never swapped and not counted in `total_sa
 | --- | --- | --- | --- |
 | `POST` | `/auth/signup` | Create an account; returns a token | Ahmed |
 | `POST` | `/auth/signin` | Sign in; returns a token | Ahmed |
+| `POST` | `/auth/google` | Sign in or sign up with a Google ID token; returns a token | Ahmed |
 | `GET` | `/auth/me` | The signed-in user | Ahmed |
 | `POST` | `/auth/signout` | Revoke the token used for this call (`204`, no body) | Ahmed |
 
@@ -165,6 +166,19 @@ Response of both (`201` for signup, `200` for signin):
 `GET /auth/me` response: the `user` object above.
 
 A wrong email and a wrong password give the same `invalid_credentials` error, so the API does not reveal which emails have accounts at sign-in.
+
+`POST /auth/google` request: the ID token ("credential") that Google Identity Services gives the
+frontend (`https://accounts.google.com/gsi/client`, no redirect):
+```json
+{"credential": "eyJhbGciOiJSUzI1NiIs..."}
+```
+The backend checks it with google-auth (signature, expiry, issuer, audience = `GOOGLE_CLIENT_ID`)
+and requires `email_verified`. It then finds the user by lower-case email, or creates one (name from
+the token, else the part of the email before `@`). Response: `200`, the same body as signin.
+- An existing email + password account gets signed in to the same account and keeps its password.
+- A Google-created account has no password: password sign-in always fails for it.
+- Errors: `401 invalid_google_token` (bad or expired token, wrong audience, email not verified),
+  `503 google_disabled` (`GOOGLE_CLIENT_ID` not set), `422 invalid_request` (no `credential`).
 
 ### Rooms
 A room belongs to the user who created it. The owner is kept in the database (`rooms.user_id`), **not** in the Room state.
@@ -284,7 +298,7 @@ saved as `intake.style_lead` = `contemporary`, `classic_gulf` or `minimal` throu
 | `POST` | `/rooms/{id}/intake` | Save intake answers | Person 4 |
 | `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Person 4 (route), Ahmed (graph + events) |
 | `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
-| `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
+| `POST` | `/rooms/{id}/render` | Generate a render of the current design. `?all_walls=true`: one per wall photo, for the 360 view | Person 2 |
 | `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Shaden |
 | `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Shaden |
 | `POST` | `/assist` | Side assistant on any screen | Ahmed |
@@ -370,6 +384,8 @@ that fit (each checked with `try_product`), leaves them unplaced for the Solver,
 | `unauthorized` | `401`: no token, unknown token or expired token |
 | `invalid_credentials` | `401`: sign-in with a wrong email or password |
 | `email_taken` | `409`: sign-up with an email that already has an account |
+| `invalid_google_token` | `401`: `/auth/google` with a bad or expired token, wrong audience, or unverified email |
+| `google_disabled` | `503`: `/auth/google` while the server has no `GOOGLE_CLIENT_ID` |
 
 ---
 

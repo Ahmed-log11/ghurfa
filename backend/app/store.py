@@ -341,6 +341,42 @@ def authenticate(email: str, password: str) -> dict[str, Any]:
     return _user_dict(row)
 
 
+# Google-created users get this instead of a scrypt hash: verify_password() is always False
+# for it, so these accounts cannot sign in with a password (not even the password "google").
+GOOGLE_PASSWORD_HASH = "google"
+
+
+def get_or_create_google_user(name: str, email: str) -> dict[str, Any]:
+    """The user for a verified Google email (lower-case), created if new.
+
+    An existing account (email + password or Google) is returned as it is, so a password user
+    who signs in with Google gets the same account and keeps their password.
+    """
+    def find() -> Any:
+        with _db().connect() as conn:
+            return conn.execute(select(users).where(users.c.email == email)).first()
+
+    row = find()
+    if row is not None:
+        return _user_dict(row)
+    new = {
+        "id": f"usr_{uuid4().hex[:16]}",
+        "email": email,
+        "name": name[:80],
+        "password_hash": GOOGLE_PASSWORD_HASH,
+        "created_at": _now(),
+    }
+    try:
+        with _db().begin() as conn:
+            conn.execute(insert(users).values(**new))
+    except IntegrityError:
+        row = find()  # created a moment ago by another request: use that one
+        if row is None:
+            raise
+        return _user_dict(row)
+    return {k: new[k] for k in ("id", "name", "email", "created_at")}
+
+
 # ---------------------------------------------------------------------------
 # Tokens  (opaque random tokens; only their sha256 is stored, so a DB leak gives no tokens)
 # ---------------------------------------------------------------------------

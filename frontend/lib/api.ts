@@ -64,6 +64,8 @@ export type ErrorCode =
   | 'unauthorized'
   | 'invalid_credentials'
   | 'email_taken'
+  | 'invalid_google_token'
+  | 'google_disabled'
   // client side only: no answer from the API, or an answer not in the API's error format
   | 'network'
   | 'unknown';
@@ -80,6 +82,8 @@ const MESSAGES: Record<ErrorCode, { ar: string; en: string }> = {
   unauthorized: { ar: 'انتهت الجلسة، سجّل دخول من جديد.', en: 'Your session has ended. Sign in again.' },
   invalid_credentials: { ar: 'الإيميل أو كلمة المرور غير صحيحة.', en: 'Wrong email or password.' },
   email_taken: { ar: 'فيه حساب بهذا الإيميل. سجّل دخول بدال.', en: 'An account with this email already exists. Sign in instead.' },
+  invalid_google_token: { ar: 'تعذّر التحقق من حساب Google. حاول مرة أخرى.', en: 'We could not verify your Google account. Try again.' },
+  google_disabled: { ar: 'تسجيل الدخول عبر Google غير متاح حاليًا.', en: 'Google sign-in is not available right now.' },
   network: { ar: 'ما قدرنا نوصل للخادم. تأكد من الاتصال وجرّب مرة ثانية.', en: 'Could not reach the server. Check your connection and try again.' },
   unknown: { ar: 'صار خطأ. جرّب مرة ثانية.', en: 'Something went wrong. Try again.' },
 };
@@ -228,8 +232,15 @@ async function imageUrl(path: string, signal?: AbortSignal): Promise<string> {
 // ---------- Screen 6 render tab (Basma) ----------
 
 /** POST /rooms/{id}/render → a new render of the user's room (slow: up to a minute; costs one image). */
-export function makeRender(id: string): Promise<RenderResponse> {
-  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render`, { method: 'POST' });
+export function makeRender(id: string, allWalls = false): Promise<RenderResponse> {
+  // Screen 6 render tab (Basma): allWalls = one realistic photo per photographed wall, for the 360 view
+  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render${allWalls ? '?all_walls=true' : ''}`, { method: 'POST' });
+}
+
+/** Screen 6 walk-around 3D (Basma): GET /rooms/{id}/walls/{wall}/texture → the wall's own photo,
+ *  straightened with its corners, as an object URL (revoke it when done). 404 = no photo with corners. */
+export function wallTextureUrl(id: string, wall: Wall, signal?: AbortSignal): Promise<string> {
+  return imageUrl(`/rooms/${encodeURIComponent(id)}/walls/${wall}/texture`, signal);
 }
 
 /** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */

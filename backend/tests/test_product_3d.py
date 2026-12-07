@@ -272,3 +272,44 @@ def test_paid_raw_answer_is_reused(monkeypatch):
     (p3d.MODELS_DIR / "p_2008.glb").unlink(missing_ok=True)
     p3d.make_trellis(row)                                             # second time: the saved _raw answer
     assert len(calls) == 1
+
+
+def test_test_mode_never_starts_trellis(monkeypatch):
+    monkeypatch.setenv("GHURFA_NO_SPEND", "1")
+    monkeypatch.setattr(p3d, "generate_glb", lambda *a, **k: pytest.fail("TRELLIS must not be called"))
+    assert not p3d.worth_trying_trellis("p_2008")
+    path, kind = p3d.model_for(p3d.load_catalog()["p_2008"])       # asks for TRELLIS, gets the free box
+    assert kind == "box" and path.exists()
+
+
+def test_modelled_ids_counts_real_models_only():
+    p3d.MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    (p3d.MODELS_DIR / "p_0001.glb").write_bytes(b"glTF")              # real model
+    (p3d.MODELS_DIR / "p_0002.glb").write_bytes(b"glTF")              # a box
+    (p3d.MODELS_DIR / "p_0002.box").write_text("")
+    (p3d.MODELS_DIR / "p_0003_raw.glb").write_bytes(b"glTF")          # TRELLIS's raw answer, not a model
+    assert p3d.modelled_ids() == {"p_0001"}
+
+
+def test_no_trellis_mode_makes_no_model_but_keeps_the_render(monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setenv("GHURFA_NO_TRELLIS", "1")
+    monkeypatch.setenv("FAL_KEY", "x")
+    monkeypatch.setattr(p3d, "generate_glb", lambda *a, **k: pytest.fail("TRELLIS must not be called"))
+    assert not p3d.worth_trying_trellis("p_2008")
+    assert p3d.model_for(p3d.load_catalog()["p_2008"])[1] == "box"
+    assert node.default_models()[0] is not None                     # fal still makes the realistic photo
+
+
+def test_a_box_is_made_even_when_the_store_refuses_the_photo(monkeypatch):
+    import shutil
+    shutil.rmtree(p3d.CATALOG_DIR / "images", ignore_errors=True)        # no photos on this machine (the server)
+    monkeypatch.setattr(p3d, "chosen_photos", lambda pid: None)
+
+    def refused(*a, **k):
+        raise p3d.httpx.HTTPStatusError("403", request=None, response=None)
+    monkeypatch.setattr(p3d.httpx, "get", refused)
+    path, kind = p3d.model_for(p3d.load_catalog()["p_2008"], use_trellis=False)
+    assert kind == "box" and path.exists()
+    size = trimesh.load(path, force="scene").extents * 100
+    assert [round(v) for v in size] == [64, 66, 43]                  # W x H x D: the catalog size, exact

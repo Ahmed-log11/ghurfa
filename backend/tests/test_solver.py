@@ -141,3 +141,44 @@ def test_a_floor_lamp_stays_on_the_floor():
     items = out["room"]["items"]
     stands = [(it["x_cm"], it["y_cm"]) for it in items if it["category"] == "nightstand"]
     assert (items[3]["x_cm"], items[3]["y_cm"]) not in stands
+
+
+# --- the bed in the middle of its headboard wall; big table lamps on the nightstands too ---
+
+def _bedroom(lamp_h=55, W=500, L=500, extra=()):
+    return room(W, L, [
+        item("bed", 203, 220, 120, pid="p_4004"),
+        item("nightstand", 64, 43, 71, pid="p_4041"),
+        item("nightstand", 64, 43, 71, pid="p_4041"),
+        item("lighting", 36, 36, lamp_h, pid="p_5752"),
+        item("decor", 10, 10, 18, pid="p_5888"),
+        *extra,
+    ], [door("west", 380, 100)])
+
+
+def _bed_offset(out):
+    from backend.tools.solver.rules import back_wall
+    r = out["room"]
+    bed = next(it for it in r["items"] if it["category"] == "bed")
+    wall = back_wall((bed["x_cm"], bed["y_cm"], bed["rotation_deg"]))
+    along, size = ("x_cm", r["room"]["width_cm"]) if wall in ("north", "south") else ("y_cm", r["room"]["length_cm"])
+    return abs(bed[along] - size / 2)
+
+
+def test_the_bed_stands_in_the_middle_of_its_wall():
+    out = solve(_bedroom(), seed=0)
+    assert out["room"]["checks"]["all_rules_pass"] is True
+    assert _bed_offset(out) <= 2.0
+
+
+def test_the_bed_is_in_the_middle_even_with_a_wardrobe():
+    out = solve(_bedroom(extra=[item("wardrobe", 118, 64, 200, pid="p_4036")]), seed=0)
+    assert out["room"]["checks"]["all_rules_pass"] is True
+    assert _bed_offset(out) <= 2.0
+
+
+def test_a_big_table_lamp_goes_on_a_nightstand():
+    out = solve(_bedroom(lamp_h=72), seed=0)
+    items = out["room"]["items"]
+    stands = [(it["x_cm"], it["y_cm"]) for it in items if it["category"] == "nightstand"]
+    assert (items[3]["x_cm"], items[3]["y_cm"]) in stands

@@ -35,11 +35,12 @@ router = APIRouter(prefix="/products/{product_id}", tags=["3d models"])
 
 _in_progress: set[str] = set()        # products being made right now
 LIMIT_MESSAGE = "The limit of {limit} real 3D models is reached, so this product stays a box."
+NO_SPEND_MESSAGE = "Test mode (GHURFA_NO_TRELLIS or GHURFA_NO_SPEND): no new 3D models are made, so this product stays a box."
 
 
 def trellis_limit() -> int:
     """How many products may get a real model in all (each one costs about $0.25, once)."""
-    return int(os.environ.get("GHURFA_TRELLIS_LIMIT", "100"))
+    return p3d.trellis_limit()
 _lock = threading.Lock()
 
 
@@ -93,5 +94,7 @@ def start_model(product_id: str, tasks: BackgroundTasks, user: User = Depends(cu
             _in_progress.add(product_id)
             tasks.add_task(_upgrade, row)
         upgrading = product_id in _in_progress
+    message = LIMIT_MESSAGE.format(limit=limit) if full else (
+        NO_SPEND_MESSAGE if p3d.no_trellis() and p3d.model_kind(product_id) != "trellis" else None)
     return ModelStatus(product_id=product_id, kind=p3d.model_kind(product_id), upgrading=upgrading,
-                       limit_reached=full, message=LIMIT_MESSAGE.format(limit=limit) if full else None)
+                       limit_reached=full, message=message)

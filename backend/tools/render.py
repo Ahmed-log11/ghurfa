@@ -51,6 +51,11 @@ CATALOG_DIR = REPO_ROOT / "data" / "catalog"
 CAMERA_HEIGHT_CM = 140      # phone held at chest height
 CAMERA_FOV_DEG = 70         # typical phone main camera, across the long side of the photo
 MIN_DEPTH_CM = 30           # closer than this to the camera: not in the photo
+# A piece this close to the phone, or covering this much of the photo, stands where the photographer
+# stood (behind or right beside the camera): it cannot be shown in this photo, so it is left out of it.
+# (The 3D still shows it: it is in the room, just not in front of this camera.)
+TOO_CLOSE_CM = 100.0
+MAX_BOX_SHARE = 0.5
 LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
 CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
 FLAT_CM = 5                 # rugs and prayer mats: drawn first, under everything
@@ -80,6 +85,7 @@ class ItemBox:
     box: tuple[int, int, int, int]   # x1, y1, x2, y2
     depth_cm: float
     base_cm: float = 0.0   # how high it stands: a table lamp on a nightstand stands at the nightstand's height
+    facing: str = ""       # which way it faces in this photo, in words (facing()); set by the render node
 
 
 # The wall a photo faces, as the camera sees it: its left end on the floor, the direction from
@@ -299,6 +305,8 @@ def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tup
         if x2 - x1 < 4 or y2 - y1 < 4:      # outside the photo or too small to draw
             continue
         _, _, centre = cam.project(np.array([[item.x_cm, item.y_cm, 0.0]]))
+        if centre[0] < TOO_CLOSE_CM or (x2 - x1) * (y2 - y1) > MAX_BOX_SHARE * w_px * h_px:
+            continue                         # where the photographer stood: not in this photo
         out.append(ItemBox(i, item, (x1, y1, x2, y2), float(centre[0]), base[i]))
     return sorted(out, key=lambda b: (b.item.h_cm > FLAT_CM, -b.depth_cm))
 
@@ -414,6 +422,9 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "is and how it is turned, as in image 1, even if it is seen from the side. Do not rotate a bed to face "
         "the camera. Do not move, resize, replace or remove any piece.",
         "Do not change the walls, doors, windows, curtains, floor, ceiling or camera angle. Do not add anything.",
+        "Every window has light linen curtains, floor length, hung from the ceiling on both sides (drawn flat in "
+        "image 1): make them real soft fabric with natural folds, keep their place and colour. Exactly two curtain "
+        "panels per window and no curtains anywhere else.",
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
         "",
@@ -435,8 +446,10 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
 
 CHECK_PROMPT = (
     "Image 1 is a guide: a room photo with numbered boxes. Image 2 is a render that should show "
-    "furniture inside those boxes. The list says what each box should hold.\n{listing}\n"
-    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true}}, ...]}}'
+    "furniture inside those boxes. The list says what each box should hold and which way it faces.\n{listing}\n"
+    "For each piece answer: present (it is in image 2), in_box (it stands in its box) and turned (it faces "
+    "the way the list says; a bed seen from the side must not face the camera).\n"
+    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true, "turned": true}}, ...]}}'
 )
 
 
@@ -494,6 +507,7 @@ def gemini_check(guide: Image.Image, render: Image.Image, boxes: list[ItemBox],
                  names: dict[str, str], api_key: str) -> tuple[bool, list[int]]:
     """(passed, missing box numbers). Passes when every item is present and in its box."""
     listing = "\n".join(f"{n}. {b.item.category}: {names.get(b.item.product_id, b.item.category)}"
+                        + (f" ({b.facing})" if b.facing else "")
                         for n, b in enumerate(boxes, start=1))
     data = _gemini(CHECK_MODEL, [{"text": CHECK_PROMPT.format(listing=listing)}, _part(guide), _part(render)],
                    api_key, want_image=False)
@@ -506,7 +520,7 @@ def parse_check(text: str, n_items: int) -> tuple[bool, list[int]]:
     """Read the checker's JSON. Anything unreadable counts as a failed check."""
     try:
         start, end = text.index("{"), text.rindex("}") + 1
-        found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box"))
+        found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box")) and bool(i.get("turned", True))
                  for i in json.loads(text[start:end]).get("items", [])}
     except (ValueError, KeyError, TypeError, AttributeError):
         return False, list(range(1, n_items + 1))
@@ -531,22 +545,106 @@ def _cutout(img: Image.Image, white: int = 235) -> Image.Image:
 
 
 def model_file(product_id: str) -> Path | None:
-    """The product's real 3D model (.glb from TRELLIS), or None if it only has a box or nothing."""
+    """The same .glb the 3D tab shows (GET /products/{id}/model): the TRELLIS model, or else the free box
+    at the catalog size with the product photo on its front, made now if missing. Both are turned and
+    placed exactly like the solver says, so the render and the 3D match. None only if no box can be made."""
     from ml.vision import product_to_3d as p3d          # here, not at the top: keeps the two modules apart
 
-    if p3d.model_kind(product_id) == "trellis":
+    if p3d.model_kind(product_id) is not None:
         return p3d.MODELS_DIR / f"{product_id}.glb"
-    return None
+    row = p3d.load_catalog().get(product_id)
+    if row is None:
+        return None
+    try:
+        path, _ = p3d.model_for(row, use_trellis=False)     # the free box, never TRELLIS
+        return path
+    except Exception:                                     # no product photo to put on it: paste instead
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Wall photos as textures for the walk-around 3D (Screen 6)
+# ---------------------------------------------------------------------------
+
+TEXTURE_PX_PER_CM = 3.0     # 3 px per cm: a 4 m wall becomes a 1200 px wide picture
+TEXTURE_MAX_PX = 2048
+
+
+def wall_texture(photo: Image.Image, corners: list[tuple[float, float]], wall: Wall, room: RoomInfo) -> Image.Image:
+    """The photographed wall, straightened: the part of the photo inside its 4 corners (top-left,
+    top-right, bottom-right, bottom-left), stretched to a flat rectangle the wall's real shape
+    (wall length x room height). Laid on the wall in the 3D, the room looks like the user's own."""
+    length, height = room.wall_length(wall), room.height_cm
+    k = min(TEXTURE_PX_PER_CM, TEXTURE_MAX_PX / max(length, height))
+    w, h = max(1, round(length * k)), max(1, round(height * k))
+    rect = np.array([(0, 0), (w, 0), (w, h), (0, h)], float)
+    H = _homography(rect, np.array(corners, float))       # texture pixel -> photo pixel
+    H = H / H[2, 2]
+    coeffs = (H[0, 0], H[0, 1], H[0, 2], H[1, 0], H[1, 1], H[1, 2], H[2, 0], H[2, 1])
+    return photo.convert("RGB").transform((w, h), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
+
+
+# Curtains on every window (the only thing added that is not a catalog product): two panels from the
+# ceiling to the floor, each covering CURTAIN_IN of the window edge and CURTAIN_OUT of the wall beside it,
+# hung CURTAIN_GAP in front of the wall. The 3D tab draws the same panels (RoomView3D.tsx).
+CURTAIN_IN_CM, CURTAIN_OUT_CM, CURTAIN_GAP_CM = 12.0, 30.0, 8.0
+CURTAIN_COLOUR = (233, 225, 211)          # light linen: goes with every style and wall colour
+CURTAIN_FOLD_CM = 7.0                     # one fold of the fabric
+
+
+def curtain_panels(room: RoomInfo, openings) -> list[np.ndarray]:
+    """Every curtain panel as 4 room points (cm): top-left, top-right, bottom-right, bottom-left."""
+    out = []
+    for o in openings:
+        if o.kind != "window":
+            continue
+        left, right, inward = _wall_frame(o.wall, room)
+        length = room.wall_length(o.wall)
+        # offset_cm runs from the wall end nearest the origin; _wall_frame runs from the left end as seen
+        a0 = o.offset_cm if o.wall in ("north", "east") else length - o.offset_cm - o.width_cm
+        a1 = a0 + o.width_cm
+        top, bottom = room.height_cm - 4, 2.0
+        for s0, s1 in ((a0 - CURTAIN_OUT_CM, a0 + CURTAIN_IN_CM), (a1 - CURTAIN_IN_CM, a1 + CURTAIN_OUT_CM)):
+            s0, s1 = max(2.0, s0), min(length - 2.0, s1)
+            if s1 - s0 < 5:
+                continue
+            base = left + inward * CURTAIN_GAP_CM
+            pts = [base + right * a + np.array([0, 0, z]) for a, z in ((s0, top), (s1, top), (s1, bottom), (s0, bottom))]
+            out.append(np.array(pts))
+    return out
+
+
+def draw_curtains(photo: Image.Image, cam: "Camera", room: RoomInfo, openings) -> Image.Image:
+    """Curtain panels drawn into the photo as soft vertical folds. Panels behind the phone are skipped."""
+    layer = Image.new("RGBA", photo.size, (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    for panel in curtain_panels(room, openings):
+        width = np.linalg.norm(panel[1] - panel[0])
+        n = max(4, int(width / 1.5))                                   # thin strips: the folds shade smoothly
+        for k in range(n):
+            t0, t1 = k / n, (k + 1) / n
+            quad = [panel[0] + (panel[1] - panel[0]) * t0, panel[0] + (panel[1] - panel[0]) * t1,
+                    panel[3] + (panel[2] - panel[3]) * t1, panel[3] + (panel[2] - panel[3]) * t0]
+            u, v, dep = cam.project(np.array(quad))
+            if (dep <= MIN_DEPTH_CM).any():
+                continue
+            along = (t0 + t1) / 2 * width                             # cm across the panel
+            shade = 0.94 + 0.06 * math.sin(2 * math.pi * along / (2 * CURTAIN_FOLD_CM))   # soft folds
+            colour = tuple(int(c * shade) for c in CURTAIN_COLOUR) + (250,)
+            d.polygon(list(zip(u.tolist(), v.tolist())), fill=colour)
+    return Image.alpha_composite(photo.convert("RGBA"), layer).convert("RGB")
 
 
 def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | None = None,
-                     wall: Wall | None = None, corners: list[tuple[float, float]] | None = None) -> Image.Image:
+                     wall: Wall | None = None, corners: list[tuple[float, float]] | None = None,
+                     openings=()) -> Image.Image:
     """Put every product into the photo in its right place, before the image model.
 
     With room and wall: soft floor shadows first, then products that have a real 3D model are
     drawn from the camera's angle (backend/tools/render3d.py). Products without one, or when no
     room is given, are pasted from their front photo (or a labelled block if there is no photo).
     corners: the wall's 4 corners in the photo, so the 3D models use the real camera.
+    openings: the room's doors and windows; every window gets curtains, drawn before the furniture.
     """
     out = photo.convert("RGB")
     three_d: list[ItemBox] = []
@@ -554,6 +652,7 @@ def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | 
         from backend.tools import render3d
 
         cam = camera(wall, room, out.size, corners)
+        out = draw_curtains(out, cam, room, openings)
         on_floor = [b.item for b in boxes if b.base_cm == 0]     # a lamp on a nightstand casts no floor shadow
         out = render3d.floor_shadows(out, on_floor, cam)
         out = render3d.wall_shadows(out, on_floor, cam, room, wall)

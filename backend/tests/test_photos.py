@@ -228,3 +228,22 @@ def test_owner_gets_the_saved_photo(client):
     r = client.get(f"/api/rooms/{ROOM_ID}/photos/{pid}/image")
     assert r.status_code == 200 and r.content[:2] == b"\xff\xd8"          # a JPEG
     assert client.get(f"/api/rooms/{ROOM_ID}/photos/ph_999/image").status_code == 404
+
+
+# --- the walk-around 3D: each wall's photo, straightened with its corners ---
+
+def test_wall_texture_is_the_straightened_wall(client):
+    upload(client, ["north"], fake_detector(conf=0.9))
+    pid = store.get_room(ROOM_ID).photos[-1].id
+    client.patch(f"/api/rooms/{ROOM_ID}/photos/{pid}/corners", json={"corners": [[220, 140], [760, 150], [770, 600], [215, 510]]})
+    r = client.get(f"/api/rooms/{ROOM_ID}/walls/north/texture")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    from PIL import Image as _Image
+    import io as _io
+    room = store.get_room(ROOM_ID).room
+    w, h = _Image.open(_io.BytesIO(r.content)).size
+    assert abs(w / h - room.width_cm / room.height_cm) < 0.01          # the wall's real shape
+
+
+def test_wall_without_a_photo_with_corners_is_404(client):
+    assert client.get(f"/api/rooms/{ROOM_ID}/walls/west/texture").status_code == 404

@@ -4,11 +4,12 @@ import { Canvas } from '@react-three/fiber';
 import { ContactShadows, OrbitControls } from '@react-three/drei';
 import { footprints, PLAN_ROOM, PRAYER_SPOT } from './state';
 // Screen 6 (Raghad)
-import { Component, Suspense, useMemo, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
-import { productModelUrl } from '@/lib/api';
+import { productModelUrl, wallTextureUrl } from '@/lib/api';
+import { useTranslations } from 'next-intl';
 import type { Item, Opening, Room, Wall } from '@/lib/room';
-import { FrontSide } from 'three';
+import { CanvasTexture, FrontSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from 'three';
 import { CATEGORY_COLORS } from './state';
 
 // 1 three.js unit = 1 m. Boxes are the catalog W×D×H.
@@ -123,15 +124,77 @@ function onWall(wall: Wall, along: number, W: number, L: number, inset = 0): { x
   }
 }
 
-function WallPlane({ wall, W, L, H }: { wall: Wall; W: number; L: number; H: number }) {
+function WallPlane({ wall, W, L, H, photo }: { wall: Wall; W: number; L: number; H: number; photo?: Texture }) {
   const len = wall === 'north' || wall === 'south' ? W : L;
   const p = onWall(wall, len / 2, W, L);
   return (
-    <mesh position={[p.x, H / 2, p.z]} rotation={[0, p.ry, 0]} receiveShadow>
+    <mesh position={[p.x, H / 2, p.z]} rotation={[0, p.ry, 0]} receiveShadow={!photo}>
       <planeGeometry args={[len, H]} />
-      <meshStandardMaterial color={wall === 'north' || wall === 'south' ? '#E9E4D8' : '#E1DBCD'} side={FrontSide} />
+      {photo
+        // the user's own wall, straightened from their photo: shown as photographed (its own light)
+        ? <meshBasicMaterial map={photo} side={FrontSide} toneMapped={false} />
+        : <meshStandardMaterial color={wall === 'north' || wall === 'south' ? '#E9E4D8' : '#E1DBCD'} side={FrontSide} />}
     </mesh>
   );
+}
+
+// ---------- Screen 6 walk-around 3D (Basma) ----------
+// "Walk inside": the camera stands in the middle of the room at eye height and the user turns all the way
+// round (drag). Each photographed wall shows the user's own photo of it, straightened with the 4 corners
+// they set on screen 2 (GET /rooms/{id}/walls/{wall}/texture), so the room looks like theirs, door,
+// window and sockets included; the furniture stands at its real size and place among them.
+const EYE = 1.55;   // m, eye height of a standing person
+
+/** Each wall's own photo as a texture (walls without a photo with corners are left out). */
+function useWallPhotos(room: Room): Partial<Record<Wall, Texture>> {
+  const [out, setOut] = useState<Partial<Record<Wall, Texture>>>({});
+  const key = room.photos.map((p) => `${p.id}:${p.wall}:${(p.corners ?? []).flat().join(',')}`).join('|');
+  useEffect(() => {
+    const ctrl = new AbortController();
+    const urls: string[] = [];
+    const walls = [...new Set(room.photos.filter((p) => p.corners).map((p) => p.wall))];
+    Promise.all(walls.map((w) => wallTextureUrl(room.id, w, ctrl.signal)
+      .then((u) => { urls.push(u); return new Promise<[Wall, Texture]>((ok, bad) =>
+        new TextureLoader().load(u, (t) => { t.colorSpace = SRGBColorSpace; ok([w, t]); }, undefined, bad)); })
+      .catch(() => null)))                                   // a wall that fails keeps its plain colour
+      .then((pairs) => { if (!ctrl.signal.aborted) setOut(Object.fromEntries(pairs.filter(Boolean) as [Wall, Texture][])); });
+    return () => { ctrl.abort(); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [room.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return out;
+}
+
+/** A light oak floor: planks 20 x 120 cm, drawn once, repeated over the floor at real size. */
+function oakFloor(W: number, L: number): CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 512; c.height = 512;                         // 512 px = 1.2 m x 1.2 m
+  const g = c.getContext('2d')!;
+  const plank = 512 / 6;                                 // 20 cm
+  for (let i = 0; i < 6; i++) {
+    for (let j = -1; j < 2; j++) {
+      const y = j * 512 + (i % 3) * 170;
+      const tone = 200 + ((i * 37 + j * 53) % 25);
+      g.fillStyle = `rgb(${tone}, ${tone - 38}, ${tone - 82})`;
+      g.fillRect(i * plank, y, plank, 512);
+      g.strokeStyle = 'rgba(80, 55, 30, 0.35)';
+      g.strokeRect(i * plank + 0.5, y + 0.5, plank - 1, 511);
+    }
+  }
+  const t = new CanvasTexture(c);
+  t.wrapS = t.wrapT = RepeatWrapping;
+  t.repeat.set(W / 1.2, L / 1.2);
+  t.colorSpace = SRGBColorSpace;
+  return t;
+}
+
+/** Inside: where to look first, the photographed wall of the realistic photo (or north). */
+function lookAt(viewFrom: Wall | null | undefined, W: number, L: number): [number, number, number] {
+  const d = 0.01;                                        // a hair in front: OrbitControls turns around it
+  switch (viewFrom) {
+    case 'south': return [W / 2, EYE, L / 2 + d];
+    case 'east': return [W / 2 + d, EYE, L / 2];
+    case 'west': return [W / 2 - d, EYE, L / 2];
+    default: return [W / 2, EYE, L / 2 - d];
+  }
 }
 
 function OpeningPlane({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
@@ -156,7 +219,7 @@ function OpeningPlane({ o, W, L, H }: { o: Opening; W: number; L: number; H: num
 // Table lamps and small decor stand on a nightstand, desk or table (the solver puts them there, at its
 // centre): drawn on top of it. Same test as backend/tools/solver/rules.py surfaces_in_use.
 const TABLETOP = new Set(['lighting', 'decor']);
-const TABLETOP_MAX_H = 60;
+const TABLETOP_MAX_H: Record<string, number> = { lighting: 100, decor: 60 };   // design_rules.TABLETOP_MAX_H_CM
 const SURFACES = new Set(['nightstand', 'desk', 'tv_unit', 'table']);
 
 /** The item's floor footprint (cm), turned by its rotation. */
@@ -167,13 +230,50 @@ function footprint(it: Item): [number, number] {
 
 /** How high (m) an item stands: the height of the surface under it, or 0 on the floor. */
 function standHeight(it: Item, items: Item[]): number {
-  if (!TABLETOP.has(it.category) || it.h_cm > TABLETOP_MAX_H) return 0;
+  if (!TABLETOP.has(it.category) || it.h_cm > TABLETOP_MAX_H[it.category]) return 0;
   const host = items.find((s) => {
     if (s === it || !SURFACES.has(s.category)) return false;
     const [fw, fd] = footprint(s);
     return Math.abs(it.x_cm! - s.x_cm!) <= fw / 2 && Math.abs(it.y_cm! - s.y_cm!) <= fd / 2;
   });
   return host ? host.h_cm * M : 0;
+}
+
+// Curtains on every window, the same as the realistic photo (backend/tools/render.py curtain_panels):
+// two panels from the ceiling to the floor, each 12 cm over the window edge and 30 cm over the wall,
+// 8 cm in front of the wall, light linen. Strips at two depths make the folds; like the walls, they are
+// seen only from inside, so the curtains of a hidden near wall hide with it.
+const CURTAIN_IN = 0.12;
+const CURTAIN_OUT = 0.3;
+const CURTAIN_GAP = 0.08;
+const CURTAIN_STRIP = 0.05;
+
+function Curtains({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
+  const len = o.wall === 'north' || o.wall === 'south' ? W : L;
+  const a0 = o.offset_cm * M;
+  const a1 = a0 + o.width_cm * M;
+  const panels = [[a0 - CURTAIN_OUT, a0 + CURTAIN_IN], [a1 - CURTAIN_IN, a1 + CURTAIN_OUT]]
+    .map(([s0, s1]) => [Math.max(0.02, s0), Math.min(len - 0.02, s1)])
+    .filter(([s0, s1]) => s1 - s0 > 0.05);
+  const top = H - 0.04;
+  const bottom = 0.02;
+  return (
+    <>
+      {panels.flatMap(([s0, s1], k) => {
+        const n = Math.max(2, Math.round((s1 - s0) / CURTAIN_STRIP));
+        const w = (s1 - s0) / n;
+        return Array.from({ length: n }, (_, j) => {
+          const p = onWall(o.wall, s0 + w * (j + 0.5), W, L, CURTAIN_GAP + (j % 2 ? 0.015 : 0));
+          return (
+            <mesh key={`${k}-${j}`} position={[p.x, (top + bottom) / 2, p.z]} rotation={[0, p.ry, 0]} castShadow receiveShadow>
+              <planeGeometry args={[w * 1.02, top - bottom]} />
+              <meshStandardMaterial color={j % 2 ? '#E9E1D3' : '#DDD4C4'} roughness={1} side={FrontSide} />
+            </mesh>
+          );
+        });
+      })}
+    </>
+  );
 }
 
 /** Camera start: behind the wall opposite the photographed one, raised, looking at it (as in the photo). */
@@ -190,25 +290,61 @@ function startCamera(viewFrom: Wall | null | undefined, far: number): [number, n
 }
 
 function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<string, string | null>; viewFrom?: Wall | null }) {
+  const t = useTranslations('design');
+  const [inside, setInside] = useState(false);
+  const photos = useWallPhotos(room);
+  return (
+    <>
+      <RoomScene key={inside ? 'in' : 'out'} room={room} kinds={kinds} viewFrom={viewFrom} inside={inside} photos={photos} />
+      <button type="button" onClick={() => setInside((v) => !v)}
+        style={{ position: 'absolute', insetInlineEnd: 12, bottom: 12, zIndex: 2, border: 0, borderRadius: 999, cursor: 'pointer',
+          padding: '8px 16px', fontSize: 14, fontWeight: 600, background: '#C9A45C', color: '#23291D' }}>
+        {inside ? t('walkOutside') : t('walkInside')}
+      </button>
+      {inside && (
+        <span style={{ position: 'absolute', left: '50%', top: 12, transform: 'translateX(-50%)', zIndex: 2, borderRadius: 999,
+          padding: '4px 12px', fontSize: 13, background: 'rgba(0,0,0,0.55)', color: '#fff' }}>{t('walkHint')}</span>
+      )}
+    </>
+  );
+}
+
+function RoomScene({ room, kinds, viewFrom, inside, photos }: {
+  room: Room; kinds?: Record<string, string | null>; viewFrom?: Wall | null; inside: boolean;
+  photos: Partial<Record<Wall, Texture>>;
+}) {
   const W = room.room.width_cm * M;
   const L = room.room.length_cm * M;
   const H = room.room.height_cm * M;
   const items = (room.items ?? []).filter((it) => it.x_cm != null && it.y_cm != null);
   const far = Math.max(W, L);
+  const floor = useMemo(() => (inside ? oakFloor(W, L) : null), [inside, W, L]);
+  // inside, the scene is not centred: the room's own corner is the origin, the camera stands in its middle
+  const eye: [number, number, number] = [W / 2, EYE, L / 2];
+  const camera = inside ? { fov: 75, position: eye, near: 0.05 } : { fov: 35, position: startCamera(viewFrom, far) };
 
   return (
-    <Canvas shadows dpr={[1, 1.75]} camera={{ fov: 35, position: startCamera(viewFrom, far) }} style={{ position: 'absolute', inset: 0 }}>
+    <Canvas shadows dpr={[1, 1.75]} camera={camera} style={{ position: 'absolute', inset: 0 }}>
       <color attach="background" args={['#2C3624']} />
       <hemisphereLight args={['#F4F2EC', '#3E4A32', 0.9]} />
       <directionalLight position={[4, 7, 3]} intensity={1.6} castShadow shadow-mapSize={[1024, 1024]} />
-      <group position={[-W / 2, 0, -L / 2]}>
+      <group position={inside ? [0, 0, 0] : [-W / 2, 0, -L / 2]}>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[W / 2, 0, L / 2]} receiveShadow>
           <planeGeometry args={[W, L]} />
-          <meshStandardMaterial color="#D9D2C2" />
+          {floor ? <meshStandardMaterial map={floor} roughness={0.7} /> : <meshStandardMaterial color="#D9D2C2" />}
         </mesh>
-        {/* Screen 6 3D models (Basma): all four walls, seen only from inside, with the door and windows */}
-        {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} />)}
-        {room.openings.map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
+        {inside && (
+          // the ceiling, seen from below only
+          <mesh rotation={[Math.PI / 2, 0, 0]} position={[W / 2, H, L / 2]}>
+            <planeGeometry args={[W, L]} />
+            <meshBasicMaterial color="#E4E1DA" side={FrontSide} toneMapped={false} />
+          </mesh>
+        )}
+        {/* Screen 6 3D models (Basma): all four walls, seen only from inside, with the door and windows.
+            A wall with its own photo already shows its real door and window, so only plain walls get drawn ones. */}
+        {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} photo={photos[w]} />)}
+        {room.openings.filter((o) => !photos[o.wall]).map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
+        {room.openings.filter((o) => o.kind === 'window').map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}
         {items.map((it, i) => (
           // rotation_deg is clockwise seen from above; three's y rotation is counter-clockwise from above.
           <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, standHeight(it, items), it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>
@@ -220,8 +356,12 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
           </group>
         ))}
       </group>
-      <ContactShadows position={[0, 0.001, 0]} scale={far * 2} blur={2.4} far={2.5} opacity={0.35} />
-      <OrbitControls enablePan={false} minDistance={far * 0.8} maxDistance={far * 3.5} maxPolarAngle={Math.PI / 2.15} target={[0, 0.6, 0]} />
+      <ContactShadows position={inside ? [W / 2, 0.001, L / 2] : [0, 0.001, 0]} scale={far * 2} blur={2.4} far={2.5} opacity={0.35} />
+      {inside
+        // standing in the middle: dragging turns the head (all the way round, a little up and down)
+        ? <OrbitControls enablePan={false} enableZoom={false} rotateSpeed={-0.35} target={lookAt(viewFrom, W, L)}
+            minPolarAngle={Math.PI * 0.3} maxPolarAngle={Math.PI * 0.7} />
+        : <OrbitControls enablePan={false} minDistance={far * 0.8} maxDistance={far * 3.5} maxPolarAngle={Math.PI / 2.15} target={[0, 0.6, 0]} />}
     </Canvas>
   );
 }
