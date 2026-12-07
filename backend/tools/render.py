@@ -442,6 +442,7 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "shadows as the walls and floor around it. It must not look brighter or cleaner than the room, "
         "like a studio photo pasted in.",
         "Furniture that touches the back wall must stay touching it, with a soft shadow where it meets the wall.",
+        KEEP_LOOK,
         "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece "
         "is and how it is turned, as in image 1, even if it is seen from the side. Do not rotate a bed to face "
         "the camera. Do not move, resize, replace or remove any piece.",
@@ -469,6 +470,109 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         if names_missing:
             lines += ["", f"In the last try these pieces were missing or moved: {names_missing}. "
                           "Keep them exactly as they are in image 1."]
+    return "\n".join(lines)
+
+
+# Pieces drawn from their 3D model already show the real product's colours and materials (the model is made
+# from the store photo): the image model must keep them, or the photo no longer shows the 3D's furniture.
+KEEP_LOOK = ("Each piece in image 1 is the real product the user chose: keep its exact colours, wood tone, "
+             "fabric, pattern, handles and shape as they are in image 1, and only make it look photographed "
+             "(a brown wooden bed stays brown wood, a grey wardrobe stays grey). Never repaint or restyle a piece.")
+
+
+# ---------------------------------------------------------------------------
+# The 360 view in one image call: every wall's photo in one 2 x 2 grid
+# ---------------------------------------------------------------------------
+# One call for all walls instead of one per wall: it costs one image (at 2K, so each photo keeps about 1K)
+# instead of four, and the image model sees the whole room at once, so the same bed, wardrobe and bedding
+# come out the same in every photo. The grid always has 2 x 2 squares (it keeps the photos' own shape);
+# squares without a photo stay grey.
+
+GRID_GAP_PX = 24                  # white line between the photos
+GRID_TILE_W = 1024                # each photo in the grid, before the image model
+GRID_EMPTY = (128, 128, 128)
+GRID_PLACES = ("top-left", "top-right", "bottom-left", "bottom-right")
+
+
+def _grid_box(k: int, tile: tuple[int, int]) -> tuple[int, int, int, int]:
+    c, r = k % 2, k // 2
+    x, y = c * (tile[0] + GRID_GAP_PX), r * (tile[1] + GRID_GAP_PX)
+    return x, y, x + tile[0], y + tile[1]
+
+
+def grid_tile(first: Image.Image) -> tuple[int, int]:
+    """The size of one photo in the grid: GRID_TILE_W wide, the shape of the first photo."""
+    return GRID_TILE_W, round(GRID_TILE_W * first.height / first.width)
+
+
+def make_grid(images: list[Image.Image], tile: tuple[int, int]) -> Image.Image:
+    """Up to 4 photos in a 2 x 2 grid (in order: top-left, top-right, bottom-left, bottom-right)."""
+    grid = Image.new("RGB", (2 * tile[0] + GRID_GAP_PX, 2 * tile[1] + GRID_GAP_PX), (255, 255, 255))
+    for k in range(4):
+        x0, y0, x1, y1 = _grid_box(k, tile)
+        part = images[k].convert("RGB").resize(tile, Image.Resampling.LANCZOS) if k < len(images) \
+            else Image.new("RGB", tile, GRID_EMPTY)
+        grid.paste(part, (x0, y0))
+    return grid
+
+
+def split_grid(img: Image.Image, n: int, tile: tuple[int, int], sizes: list[tuple[int, int]]) -> list[Image.Image]:
+    """The n photos back out of the image model's grid (which may come back at another size), each at its
+    own photo's size again."""
+    W, H = 2 * tile[0] + GRID_GAP_PX, 2 * tile[1] + GRID_GAP_PX
+    sx, sy = img.width / W, img.height / H
+    out = []
+    for k in range(n):
+        x0, y0, x1, y1 = _grid_box(k, tile)
+        crop = img.crop((round(x0 * sx), round(y0 * sy), round(x1 * sx), round(y1 * sy)))
+        out.append(crop.convert("RGB").resize(sizes[k], Image.Resampling.LANCZOS))
+    return out
+
+
+def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, str], sizes: list[tuple[int, int]],
+                facings: list[list[str]], photo_of: list[list[int | None]],
+                missing: list[list[int]] | None = None) -> str:
+    """Prompt for the grid: image 1 = the grid, then the product photos that were sent (numbered).
+    Per photo of the grid: its pieces, as in render_prompt (sizes: each photo's own size, for "left", "centre")."""
+    lines = [
+        f"Image 1 is a grid of {len(walls)} photos of ONE real room, each taken from inside the room "
+        "looking at a different wall, separated by white lines. Grey squares are empty: leave them plain grey. "
+        "Furniture was put into the photos (rough renders of the products' 3D models, or pasted product photos). "
+        "The other images are product photos, as numbered in the lists below: use them ONLY for colour, fabric "
+        "and material, never copy their studio camera angle.",
+        "Make every photo in the grid look like a real photograph of this room: fix the lighting, add natural "
+        "contact shadows, clean the edges and remove any speckles so each piece sits naturally in the room, lit "
+        "by the room's own light (not brighter or cleaner than the room, like a pasted studio photo).",
+        "Keep the grid exactly: the same squares, the same white lines, and each photo keeps its own camera angle.",
+        "It is the same room in every photo: a piece that shows in several photos must look exactly the same in "
+        "each of them (same colour, material and bedding), and the walls, floor and light must match.",
+        KEEP_LOOK.replace("image 1", "the grid"),
+        "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece is "
+        "and how it is turned, even if it is seen from the side. Do not rotate a bed to face the camera. Do not "
+        "move, resize, replace or remove any piece. Furniture that touches a wall stays touching it.",
+        "Do not change the walls, doors, windows, floor, ceiling or camera angles. Do not add anything except "
+        "the curtains and bedding described here.",
+        CURTAINS,
+        *([BED_MADE] if any(b.item.category == "bed" for bs in boxes for b in bs) else []),
+    ]
+    for k, wall in enumerate(walls):
+        lines += ["", f"Photo {k + 1}, {GRID_PLACES[k]} of the grid (looking at the {wall} wall): "
+                      + (f"all {len(boxes[k])} pieces below, each in its place:" if boxes[k] else "no furniture.")]
+        for n, b in enumerate(boxes[k], start=1):
+            name = names.get(b.item.product_id, b.item.category)
+            turn = f", {facings[k][n - 1]}" if facings[k][n - 1] else ""
+            ref = photo_of[k][n - 1]
+            ref_text = f" Product photo: image {ref}." if ref else " Already drawn from its 3D model."
+            lines.append(f"{k + 1}.{n} {b.item.category}: {name} ({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x "
+                         f"{b.item.h_cm:.0f} cm, {_where(b.box, sizes[k])} of the photo{turn}).{ref_text}")
+        gone = (missing or [[]] * len(walls))[k]
+        if EXTRA in gone:
+            lines.append(f"In the last try photo {k + 1} got furniture that is not in its list (for example a second "
+                         "bed): do not add any furniture.")
+        moved = ", ".join(f"{k + 1}.{n}" for n in gone if 0 < n <= len(boxes[k]))
+        if moved:
+            lines.append(f"In the last try these pieces of photo {k + 1} were missing or moved: {moved}. "
+                         "Keep them exactly where they are.")
     return "\n".join(lines)
 
 
@@ -525,7 +629,9 @@ def fal_render(pasted: Image.Image, refs: list[Image.Image | None], prompt: str,
 
     images = [pasted] + [r for r in refs if r is not None]
     body = {"prompt": prompt, "image_urls": [_data_uri(i) for i in images[:14]],
-            "num_images": 1, "output_format": "png", "resolution": "1K"}
+            "num_images": 1, "output_format": "png",
+            # the 360 grid (2 x 2 photos) at 2K, so each photo keeps about 1K; one photo at 1K
+            "resolution": "2K" if max(pasted.size) > 1600 else "1K"}
     r = httpx.post(FAL_URL.format(model=FAL_MODEL), json=body, timeout=300,
                    headers={"Authorization": f"Key {api_key}"})
     r.raise_for_status()

@@ -541,3 +541,55 @@ def test_renders_are_kept_next_to_the_photos(monkeypatch, tmp_path):
     monkeypatch.delenv("GHURFA_RENDERS_DIR", raising=False)
     monkeypatch.setenv("GHURFA_UPLOADS_DIR", str(tmp_path))
     assert node.renders_dir() == tmp_path / "_renders"
+
+
+# --- the 360 view in one image call: the walls in a 2 x 2 grid ---
+
+def test_grid_gives_each_photo_back_even_at_another_size():
+    colours = [(200, 0, 0), (0, 200, 0), (0, 0, 200)]
+    photos = [Image.new("RGB", (800, 600), c) for c in colours]
+    tile = rt.grid_tile(photos[0])
+    grid = rt.make_grid(photos, tile)
+    assert grid.getpixel((grid.width - 5, grid.height - 5)) == rt.GRID_EMPTY      # no 4th photo: grey
+    back = grid.resize((2048, round(2048 * grid.height / grid.width)))           # the image model's 2K answer
+    parts = rt.split_grid(back, 3, tile, [p.size for p in photos])
+    for part, c in zip(parts, colours):
+        assert part.size == (800, 600)
+        assert all(abs(a - b) < 8 for a, b in zip(part.getpixel((400, 300)), c))
+
+
+def _four_walls(room, tmp_path, monkeypatch):
+    import backend.nodes.render as node
+    photos = []
+    for k, w in enumerate(["north", "east", "south", "west"]):
+        Image.new("RGB", (400, 300), (200, 200, 200)).save(tmp_path / f"ph_{k}.jpg")
+        photos.append(room.photos[0].model_copy(update={"id": f"ph_{k + 1}", "wall": w}))
+    monkeypatch.setattr(node, "photo_path", lambda p: tmp_path / f"ph_{int(p.id[3:]) - 1}.jpg")
+    return room.model_copy(update={"photos": photos})
+
+
+def test_all_walls_cost_one_image_call(room, tmp_path, monkeypatch):
+    room = _four_walls(room, tmp_path, monkeypatch)
+    calls = []
+
+    def renderer(grid, guide, refs, prompt):
+        calls.append(prompt)
+        return grid.resize((grid.width * 2, grid.height * 2))
+
+    out = render(initial_state(room), (renderer, lambda guide, img, boxes: (True, [])), all_walls=True)
+    renders = out["room"].renders[len(room.renders):]
+    assert len(calls) == 1 and len(renders) == 4 and all(r.verified for r in renders)
+    assert "Photo 4, bottom-right of the grid (looking at the west wall)" in calls[0]
+
+
+def test_a_wall_that_fails_tries_the_grid_once_more_and_keeps_its_best(room, tmp_path, monkeypatch):
+    room = _four_walls(room, tmp_path, monkeypatch)
+    calls = []
+    answers = iter([(False, [rt.EXTRA])] + [(True, [])] * 20)           # the first wall checked adds a bed once
+
+    def renderer(grid, guide, refs, prompt):
+        calls.append(prompt)
+        return grid
+
+    render(initial_state(room), (renderer, lambda guide, img, boxes: next(answers)), all_walls=True)
+    assert len(calls) == 2 and "do not add any furniture" in calls[1]

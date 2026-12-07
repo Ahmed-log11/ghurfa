@@ -184,6 +184,75 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
     return result, verified, text
 
 
+def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, checker) -> list[tuple[Image.Image, bool]]:
+    """Every wall's realistic photo from ONE image call: the walls' drawings go in a 2 x 2 grid
+    (rt.make_grid), so it costs one image instead of one per wall, and the image model sees the whole room
+    at once, so the same bed and wardrobe come out the same on every wall. Each wall is checked on its own;
+    if one fails, the whole grid is tried once more, and each wall keeps its best try (as _render_photo).
+    Returns (image, verified) per wall, in the order of shots."""
+    names = rt.product_names()
+    walls, boxes_all, guides, pasted, facings, bigs = [], [], [], [], [], []
+    refs, ref_of, photo_of = [], {}, []
+    for photo, img in shots:
+        boxes = rt.project_items(room.room, room.items, photo.wall, img.size, photo.corners)[: rt.MAX_ITEMS_IN_PROMPT]
+        cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
+        turns = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
+        for b, f in zip(boxes, turns):
+            b.facing = f
+        numbers = []
+        for b in boxes:                       # product photos only for pieces without a 3D model, each sent once
+            pid = b.item.product_id
+            if pid not in ref_of:
+                ref = None if rt.model_file(pid) else rt.product_image(pid)
+                if ref is not None:
+                    refs.append(ref)
+                ref_of[pid] = len(refs) + 1 if ref is not None else None
+            numbers.append(ref_of[pid])
+        area = img.size[0] * img.size[1]
+        walls.append(photo.wall)
+        boxes_all.append(boxes)
+        guides.append(rt.guide_image(img, boxes))
+        pasted.append(rt.composite_render(img, boxes, room.room, photo.wall, photo.corners, room.openings))
+        facings.append(turns)
+        photo_of.append(numbers)
+        bigs.append({n for n, b in enumerate(boxes, start=1)
+                     if (b.box[2] - b.box[0]) * (b.box[3] - b.box[1]) >= SMALL_BOX * area})
+
+    tile = rt.grid_tile(pasted[0])
+    grid = rt.make_grid(pasted, tile)
+    sizes = [p.size for p in pasted]
+    n = len(shots)
+    verified = [not boxes_all[k] if checker is not None else False for k in range(n)]
+    best: list[tuple[int, Image.Image] | None] = [None] * n
+    missing: list[list[int]] = [[] for _ in range(n)]
+    for _ in range(MAX_RETRIES):
+        prompt = rt.grid_prompt(walls, boxes_all, names, sizes, facings, photo_of, missing)
+        try:
+            out = renderer(grid, None, refs, prompt)
+        except Exception:       # API down, quota, bad answer: try again, then the drawings
+            continue
+        for k, part in enumerate(rt.split_grid(out, n, tile, sizes)):
+            if verified[k] and best[k] is not None:
+                continue
+            if checker is None or not boxes_all[k]:
+                best[k] = (0, part)
+                continue
+            try:
+                ok, found = checker(guides[k], part, boxes_all[k])
+                missing[k] = [m for m in found if m in bigs[k] or m == rt.EXTRA]
+                passed = ok or (bool(found) and not missing[k])
+            except Exception:   # checker down: keep it, not verified
+                passed, missing[k] = False, []
+            if passed:
+                verified[k], best[k] = True, (-1, part)
+            elif rt.EXTRA not in missing[k] and (best[k] is None or len(missing[k]) < best[k][0]):
+                best[k] = (len(missing[k]), part)
+        if checker is None or all(v for v in verified):
+            break
+    # a wall whose every try added furniture (a second bed) shows its exact 3D drawing
+    return [(best[k][1] if best[k] is not None else pasted[k], verified[k] and best[k] is not None) for k in range(n)]
+
+
 def wall_photos(room: Room) -> list[tuple[Photo, Image.Image]]:
     """One readable photo per wall (the newest), in 360 order: north, east, south, west."""
     by_wall: dict[str, tuple[Photo, Image.Image]] = {}
@@ -200,7 +269,8 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     """Reads: photos, items. Writes: renders.
 
     models: (renderer, checker). None = Gemini if GEMINI_API_KEY is set; (None, None) = offline composite.
-    all_walls: one realistic photo per wall photo (up to 4, for the 360 view), made at the same time;
+    all_walls: one realistic photo per wall photo (up to 4, for the 360 view), all from one image call
+    (_render_grid);
     else one photo, of the wall that shows the most furniture.
     """
     room = state["room"]
@@ -215,10 +285,14 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
         shots = wall_photos(room)
         if not shots:
             return done("No room photo to render into. Add a photo of a wall.")
-        with ThreadPoolExecutor(max_workers=len(shots)) as pool:     # the image model calls run side by side
-            made = list(pool.map(lambda pi: _render_photo(room, pi[0], pi[1], renderer, checker), shots))
+        if renderer is not None and len(shots) > 1:
+            made = _render_grid(room, shots, renderer, checker)          # one image call for every wall
+        else:
+            with ThreadPoolExecutor(max_workers=len(shots)) as pool:
+                made = [(image, ok) for image, ok, _ in
+                        pool.map(lambda pi: _render_photo(room, pi[0], pi[1], renderer, checker), shots)]
         new = []
-        for k, ((photo, _), (image, verified, _)) in enumerate(zip(shots, made)):
+        for k, ((photo, _), (image, verified)) in enumerate(zip(shots, made)):
             rid, url = save(room.id, image, len(room.renders) + 1 + k, view_meta(room, photo, shots[k][1]))
             new.append(Render(id=rid, url=url, source_photo=photo.id, verified=verified))
         walls = ", ".join(p.wall for p, _ in shots)
