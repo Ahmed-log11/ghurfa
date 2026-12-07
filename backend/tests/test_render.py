@@ -614,3 +614,28 @@ def test_a_wall_that_fails_tries_the_grid_once_more_and_keeps_its_best(room, tmp
 
     render(initial_state(room), (renderer, lambda guide, img, boxes: next(answers)), all_walls=True)
     assert len(calls) == 2 and "do not add any furniture" in calls[1]
+
+
+def test_the_walls_of_one_room_always_come_from_the_same_try(room, tmp_path, monkeypatch):
+    import backend.nodes.render as node
+    from backend.nodes.render import renders_dir
+    monkeypatch.setattr(node, "SMALL_BOX", 0.0)                 # every piece counts in the check
+    room = _four_walls(room, tmp_path, monkeypatch)
+    calls = []
+    colours = iter([(200, 0, 0), (0, 0, 200)])                 # try 1 comes back red, try 2 blue
+    checks = []
+
+    def renderer(grid, guide, refs, prompt):
+        calls.append(1)
+        return Image.new("RGB", grid.size, next(colours))
+
+    def checker(guide, img, boxes):
+        # try 1: one wall has a piece a little off; try 2: two walls do. Try 1 is better: all four walls from it
+        checks.append(1)
+        bad = {1} if len(checks) <= 4 else {1, 2}
+        return (False, [1]) if len(checks) % 4 in bad else (True, [])
+
+    out = render(initial_state(room), (renderer, checker), all_walls=True)
+    made = out["room"].renders[len(room.renders):]
+    seen = {Image.open(renders_dir() / room.id / f"{r.id}.png").convert("RGB").getpixel((5, 5)) for r in made}
+    assert len(calls) == 2 and seen == {(200, 0, 0)}           # two tries, never a mix of red and blue walls

@@ -188,7 +188,7 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
     """Every wall's realistic photo from ONE image call: the walls' drawings go in a 2 x 2 grid
     (rt.make_grid), so it costs one image instead of one per wall, and the image model sees the whole room
     at once, so the same bed and wardrobe come out the same on every wall. Each wall is checked on its own;
-    if one fails, the whole grid is tried once more, and each wall keeps its best try (as _render_photo).
+    if one fails, the whole grid is tried once more, and the better whole grid is kept (walls never mixed).
     Returns (image, verified) per wall, in the order of shots."""
     names = rt.product_names()
     walls, boxes_all, guides, pasted, facings, bigs = [], [], [], [], [], []
@@ -222,8 +222,10 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
     grid = rt.make_grid(pasted, tile)
     sizes = [p.size for p in pasted]
     n = len(shots)
-    verified = [not boxes_all[k] if checker is not None else False for k in range(n)]
-    best: list[tuple[int, Image.Image] | None] = [None] * n
+    # one try = one whole grid: its walls are kept together (never one wall from another try), so the same
+    # bed and wardrobe show on every wall. The try with the fewest walls that got added furniture, then the
+    # fewest problems, is kept.
+    best: tuple[tuple[int, int], list[Image.Image], list[bool], list[bool]] | None = None
     missing: list[list[int]] = [[] for _ in range(n)]
     for _ in range(MAX_RETRIES):
         prompt = rt.grid_prompt(walls, boxes_all, names, sizes, facings, photo_of, missing)
@@ -231,26 +233,30 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
             out = renderer(grid, None, refs, prompt)
         except Exception:       # API down, quota, bad answer: try again, then the drawings
             continue
-        for k, part in enumerate(rt.split_grid(out, n, tile, sizes)):
-            if verified[k] and best[k] is not None:
-                continue
+        parts = rt.split_grid(out, n, tile, sizes)
+        passed, added = [True] * n, [False] * n
+        missing = [[] for _ in range(n)]
+        for k, part in enumerate(parts):
             if checker is None or not boxes_all[k]:
-                best[k] = (0, part)
+                passed[k] = checker is not None
                 continue
             try:
                 ok, found = checker(guides[k], part, boxes_all[k])
                 missing[k] = [m for m in found if m in bigs[k] or m == rt.EXTRA]
-                passed = ok or (bool(found) and not missing[k])
+                passed[k] = ok or (bool(found) and not missing[k])
             except Exception:   # checker down: keep it, not verified
-                passed, missing[k] = False, []
-            if passed:
-                verified[k], best[k] = True, (-1, part)
-            elif rt.EXTRA not in missing[k] and (best[k] is None or len(missing[k]) < best[k][0]):
-                best[k] = (len(missing[k]), part)
-        if checker is None or all(v for v in verified):
+                passed[k], missing[k] = False, []
+            added[k] = rt.EXTRA in missing[k]
+        score = (sum(added), sum(len(m) for m in missing))
+        if best is None or score < best[0]:
+            best = (score, parts, passed, added)
+        if checker is None or all(passed):
             break
-    # a wall whose every try added furniture (a second bed) shows its exact 3D drawing
-    return [(best[k][1] if best[k] is not None else pasted[k], verified[k] and best[k] is not None) for k in range(n)]
+    if best is None:            # no image came back: the exact drawings
+        return [(p, False) for p in pasted]
+    _, parts, passed, added = best
+    # a wall that got added furniture (a second bed) in the kept try shows its exact 3D drawing
+    return [(pasted[k], False) if added[k] else (parts[k], passed[k]) for k in range(n)]
 
 
 def wall_photos(room: Room) -> list[tuple[Photo, Image.Image]]:
