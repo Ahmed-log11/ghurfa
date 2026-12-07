@@ -270,7 +270,7 @@ Response: updated `style_dna`.
 | `POST` | `/rooms/{id}/intake` | Save intake answers | Person 4 |
 | `POST` | `/rooms/{id}/design` | Run the full graph; streams events (SSE) | Person 4 (route), Ahmed (graph + events) |
 | `POST` | `/rooms/{id}/edit` | Free-text change request ("cheaper sofa") | Person 4 |
-| `POST` | `/rooms/{id}/render` | Generate a render of the current design | Person 2 |
+| `POST` | `/rooms/{id}/render` | Generate a render of the current design. `?all_walls=true`: one per wall photo, for the 360 view | Person 2 |
 | `GET` | `/rooms/{id}/shopping` | Items with prices, links, total vs budget | Shaden |
 | `POST` | `/rooms/{id}/shopping/swap` | Apply a suggested cheaper alternative | Shaden |
 | `POST` | `/assist` | Side assistant on any screen | Ahmed |

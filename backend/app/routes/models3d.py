@@ -40,7 +40,7 @@ NO_SPEND_MESSAGE = "Test mode (GHURFA_NO_TRELLIS or GHURFA_NO_SPEND): no new 3D 
 
 def trellis_limit() -> int:
     """How many products may get a real model in all (each one costs about $0.25, once)."""
-    return int(os.environ.get("GHURFA_TRELLIS_LIMIT", "100"))
+    return p3d.trellis_limit()
 _lock = threading.Lock()
 
 

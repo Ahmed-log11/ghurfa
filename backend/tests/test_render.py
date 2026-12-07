@@ -472,3 +472,33 @@ def test_a_piece_behind_the_photographer_is_left_out():
                x_cm=175, y_cm=110, rotation_deg=0, reason="x")
     shown = [b.item.category for b in project_items(info, [wardrobe, bed], "north", (900, 690))]
     assert shown == ["bed"]
+
+
+# --- the 360 view: one realistic photo per wall, and curtains on every window ---
+
+def test_all_walls_makes_one_render_per_wall_photo(room, tmp_path, monkeypatch):
+    import backend.nodes.render as node
+    walls = ["west", "north"]                      # out of order on purpose: the result goes north, east, south, west
+    photos = []
+    for k, w in enumerate(walls):
+        path = tmp_path / f"ph_{k}.jpg"
+        Image.new("RGB", (400, 300), (200, 200, 200)).save(path)
+        photos.append(room.photos[0].model_copy(update={"id": f"ph_{k + 1}", "wall": w}))
+    room = room.model_copy(update={"photos": photos})
+    monkeypatch.setattr(node, "photo_path", lambda p: tmp_path / f"ph_{int(p.id[3:]) - 1}.jpg")
+    out = render(initial_state(room), (None, None), all_walls=True)
+    renders = out["room"].renders[len(room.renders):]                   # the sample room has one already
+    assert [r.source_photo for r in renders] == ["ph_2", "ph_1"]          # north first, then west
+    assert "2 sides" in out["events"][0].text
+
+
+def test_every_window_gets_two_curtain_panels():
+    from backend.schemas.room import Opening, RoomInfo
+    from backend.tools.render import curtain_panels
+    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
+    window = Opening(kind="window", wall="north", offset_cm=95, width_cm=160, confidence=1, confirmed=True)
+    door = Opening(kind="door", wall="west", offset_cm=30, width_cm=90, confidence=1, confirmed=True)
+    panels = curtain_panels(info, [window, door])
+    assert len(panels) == 2                                              # the door gets none
+    xs = sorted(round(p[0][0]) for p in panels)
+    assert xs == [65, 243] and all(abs(p[0][1] - 8) < 1e-6 for p in panels)   # beside the window, 8 cm off the wall

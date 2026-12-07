@@ -48,6 +48,17 @@ def no_trellis() -> bool:
     return no_spend() or _flag("GHURFA_NO_TRELLIS")
 
 
+def trellis_limit() -> int:
+    """How many products may get a real model in all (each costs about $0.25, once). GHURFA_TRELLIS_LIMIT."""
+    return int(os.environ.get("GHURFA_TRELLIS_LIMIT", "100"))
+
+
+def ready_only() -> bool:
+    """Only products that already have a 3D model may be picked (when one fits): in the test modes, and
+    for good once the TRELLIS limit is reached (no more new models can be made)."""
+    return no_trellis() or trellis_used() >= trellis_limit()
+
+
 def modelled_ids() -> set[str]:
     """Products that already have a real TRELLIS model (here or saved in SEED_DIR): free to show."""
     out = set()

@@ -176,6 +176,43 @@ function standHeight(it: Item, items: Item[]): number {
   return host ? host.h_cm * M : 0;
 }
 
+// Curtains on every window, the same as the realistic photo (backend/tools/render.py curtain_panels):
+// two panels from the ceiling to the floor, each 12 cm over the window edge and 30 cm over the wall,
+// 8 cm in front of the wall, light linen. Strips at two depths make the folds; like the walls, they are
+// seen only from inside, so the curtains of a hidden near wall hide with it.
+const CURTAIN_IN = 0.12;
+const CURTAIN_OUT = 0.3;
+const CURTAIN_GAP = 0.08;
+const CURTAIN_STRIP = 0.05;
+
+function Curtains({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
+  const len = o.wall === 'north' || o.wall === 'south' ? W : L;
+  const a0 = o.offset_cm * M;
+  const a1 = a0 + o.width_cm * M;
+  const panels = [[a0 - CURTAIN_OUT, a0 + CURTAIN_IN], [a1 - CURTAIN_IN, a1 + CURTAIN_OUT]]
+    .map(([s0, s1]) => [Math.max(0.02, s0), Math.min(len - 0.02, s1)])
+    .filter(([s0, s1]) => s1 - s0 > 0.05);
+  const top = H - 0.04;
+  const bottom = 0.02;
+  return (
+    <>
+      {panels.flatMap(([s0, s1], k) => {
+        const n = Math.max(2, Math.round((s1 - s0) / CURTAIN_STRIP));
+        const w = (s1 - s0) / n;
+        return Array.from({ length: n }, (_, j) => {
+          const p = onWall(o.wall, s0 + w * (j + 0.5), W, L, CURTAIN_GAP + (j % 2 ? 0.015 : 0));
+          return (
+            <mesh key={`${k}-${j}`} position={[p.x, (top + bottom) / 2, p.z]} rotation={[0, p.ry, 0]} castShadow receiveShadow>
+              <planeGeometry args={[w * 1.02, top - bottom]} />
+              <meshStandardMaterial color={j % 2 ? '#E9E1D3' : '#DDD4C4'} roughness={1} side={FrontSide} />
+            </mesh>
+          );
+        });
+      })}
+    </>
+  );
+}
+
 /** Camera start: behind the wall opposite the photographed one, raised, looking at it (as in the photo). */
 function startCamera(viewFrom: Wall | null | undefined, far: number): [number, number, number] {
   const d = far * 1.55;
@@ -209,6 +246,7 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
         {/* Screen 6 3D models (Basma): all four walls, seen only from inside, with the door and windows */}
         {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} />)}
         {room.openings.map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
+        {room.openings.filter((o) => o.kind === 'window').map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}
         {items.map((it, i) => (
           // rotation_deg is clockwise seen from above; three's y rotation is counter-clockwise from above.
           <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, standHeight(it, items), it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>

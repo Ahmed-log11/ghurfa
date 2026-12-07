@@ -636,3 +636,35 @@ def test_no_trellis_mode_also_prefers_ready_models(room, monkeypatch):
     from ml.vision import product_to_3d as p3d
     monkeypatch.setenv("GHURFA_NO_TRELLIS", "1")
     assert p3d.no_trellis() and not p3d.no_spend()
+
+
+def _two_stands(tmp_path, price_b=None):
+    rows = list(csv.DictReader(open(MOCK_CATALOG, encoding="utf-8")))
+    stand = next(r for r in rows if r["category"] == "nightstand")
+    rows.append(dict(stand, product_id="p_0099", price_sar=price_b or stand["price_sar"]))
+    path = tmp_path / "two_stands.csv"
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        w = csv.DictWriter(f, rows[0].keys())
+        w.writeheader()
+        w.writerows(rows)
+    use_catalog(path)
+    return stand["product_id"]
+
+
+def test_a_product_with_a_3d_model_gets_a_small_head_start(room, monkeypatch, tmp_path):
+    from ml.vision import product_to_3d as p3d
+    first = _two_stands(tmp_path)
+    monkeypatch.setattr(p3d, "ready_only", lambda: False)
+    monkeypatch.setattr(p3d, "modelled_ids", lambda: {"p_0099"})
+    res = match(room, "nightstand", limit=50)
+    assert ids(res) == ["p_0099", first]                         # same product otherwise: the ready one first
+    assert res.candidates[0].score - res.candidates[1].score == pytest.approx(matching.READY_BONUS, abs=1e-3)
+
+
+def test_after_the_3d_limit_only_ready_products(room, monkeypatch, tmp_path):
+    from ml.vision import product_to_3d as p3d
+    _two_stands(tmp_path)
+    monkeypatch.setattr(p3d, "trellis_used", lambda: 100)
+    monkeypatch.setenv("GHURFA_TRELLIS_LIMIT", "100")
+    monkeypatch.setattr(p3d, "modelled_ids", lambda: {"p_0099"})
+    assert ids(match(room, "nightstand", limit=50)) == ["p_0099"]

@@ -212,10 +212,13 @@ def update_openings(room_id: str, body: OpeningsUpdate, user: User = Depends(cur
 
 
 @router.post("/render", response_model=RenderResponse, responses=_ERRORS)
-async def make_render(room_id: str, models=Depends(render_models_dep), user: User = Depends(current_user)) -> RenderResponse:
+async def make_render(room_id: str, all_walls: bool = False, models=Depends(render_models_dep),
+                      user: User = Depends(current_user)) -> RenderResponse:
+    """all_walls=true: one realistic photo per wall photo (the 360 view), made side by side; `render` is the
+    last one, GET /rooms/{id} has them all. Else one photo of the wall that shows the most furniture."""
     room = _room(room_id, user)
     # this runs the render node (image model calls are slow, so off the event loop)
-    out = await run_in_threadpool(render_node.render, initial_state(room), models)
+    out = await run_in_threadpool(render_node.render, initial_state(room), models, all_walls)
     saved = store.save_room(out["room"])
     new = saved.renders[-1] if len(saved.renders) > len(room.renders) else None
     return RenderResponse(render=new, message=out["events"][-1].text)

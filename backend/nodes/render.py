@@ -22,6 +22,7 @@ Files: renders are saved under $GHURFA_RENDERS_DIR (default data/renders), serve
 from __future__ import annotations
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
 
@@ -87,29 +88,16 @@ def save(room_id: str, image: Image.Image, n: int) -> tuple[str, str]:
     return rid, f"/renders/{room_id}/{rid}.png"
 
 
-def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | None = None) -> dict:
-    """Reads: photos, items. Writes: renders.
+WALL_ORDER = ("north", "east", "south", "west")   # the 360 view turns this way
 
-    models: (renderer, checker). None = Gemini if GEMINI_API_KEY is set; (None, None) = offline composite.
-    """
-    room = state["room"]
-    renderer, checker = models if models is not None else default_models()
 
-    def done(text: str, **fields) -> dict:
-        return node_update(NODE, room, events=[step(NODE, LABEL, fit(text))], **fields)
-
-    if not any(i.is_placed for i in room.items):
-        return done("No furniture placed yet, so there is nothing to render.")
-    picked = best_photo(room)
-    if picked is None:
-        return done("No room photo to render into. Add a photo of a wall.")
-    photo, img, boxes = picked
-    if not boxes:
-        return done(f"None of the furniture is visible from the {photo.wall} wall photo.")
-    boxes = boxes[: rt.MAX_ITEMS_IN_PROMPT]
-
+def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker) -> tuple[Image.Image, bool, str]:
+    """One realistic photo of one wall: (image, verified, what happened). The furniture this wall's camera
+    sees is drawn from its 3D models in the solver's places, the windows get curtains, then the image
+    model makes it real; if it moves or turns a big piece twice, the exact drawing is kept instead."""
+    boxes = rt.project_items(room.room, room.items, photo.wall, img.size, photo.corners)[: rt.MAX_ITEMS_IN_PROMPT]
     guide = rt.guide_image(img, boxes)
-    pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners)   # real products, right places
+    pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners, room.openings)
     result, verified, tries = None, False, 0
     missing: list[int] = []
     if renderer is not None:
@@ -136,7 +124,8 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
             except Exception:       # API down, quota, bad answer: try again, then fall back
                 continue
             result = candidate
-            if checker is None:     # nothing to check with: keep the first render, do not pay for more
+            if checker is None or not boxes:   # nothing to check (or with): keep the first render
+                verified = not boxes
                 break
             try:
                 ok, found_missing = checker(guide, candidate, boxes)
@@ -148,17 +137,14 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
                 verified = True
                 break
 
-    # fal moved or turned a big piece in every try: show the 3D models drawn into the photo instead, so
-    # what the user sees always follows the solver's layout and the 3D (not as polished, never wrong)
+    # the image model moved or turned a big piece in every try: show the 3D models drawn into the photo
+    # instead, so what the user sees always follows the solver's layout and the 3D (never wrong)
     fell_back = result is not None and not verified and checker is not None and bool(missing)
     if fell_back:
         result = None
     simple = result is None
     if simple:
         result = pasted
-
-    rid, url = save(room.id, result, len(room.renders) + 1)
-    new = Render(id=rid, url=url, source_photo=photo.id, verified=verified)
     if fell_back:
         text = (f"The image model moved or turned some pieces in {tries} tries, so this is the exact preview "
                 f"of your design: {len(boxes)} items drawn from their 3D models in your {photo.wall} wall photo.")
@@ -169,4 +155,56 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     else:
         text = (f"Rendered your room after {tries} tries; some items may sit off their spot."
                 if checker else f"Rendered {len(boxes)} items in your {photo.wall} wall photo (not checked).")
+    return result, verified, text
+
+
+def wall_photos(room: Room) -> list[tuple[Photo, Image.Image]]:
+    """One readable photo per wall (the newest), in 360 order: north, east, south, west."""
+    by_wall: dict[str, tuple[Photo, Image.Image]] = {}
+    for photo in room.photos:
+        try:
+            by_wall[photo.wall] = (photo, Image.open(photo_path(photo)).convert("RGB"))
+        except OSError:
+            continue
+    return [by_wall[w] for w in WALL_ORDER if w in by_wall]
+
+
+def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | None = None,
+           all_walls: bool = False) -> dict:
+    """Reads: photos, items. Writes: renders.
+
+    models: (renderer, checker). None = Gemini if GEMINI_API_KEY is set; (None, None) = offline composite.
+    all_walls: one realistic photo per wall photo (up to 4, for the 360 view), made at the same time;
+    else one photo, of the wall that shows the most furniture.
+    """
+    room = state["room"]
+    renderer, checker = models if models is not None else default_models()
+
+    def done(text: str, **fields) -> dict:
+        return node_update(NODE, room, events=[step(NODE, LABEL, fit(text))], **fields)
+
+    if not any(i.is_placed for i in room.items):
+        return done("No furniture placed yet, so there is nothing to render.")
+    if all_walls:
+        shots = wall_photos(room)
+        if not shots:
+            return done("No room photo to render into. Add a photo of a wall.")
+        with ThreadPoolExecutor(max_workers=len(shots)) as pool:     # the image model calls run side by side
+            made = list(pool.map(lambda pi: _render_photo(room, pi[0], pi[1], renderer, checker), shots))
+        new = []
+        for k, ((photo, _), (image, verified, _)) in enumerate(zip(shots, made)):
+            rid, url = save(room.id, image, len(room.renders) + 1 + k)
+            new.append(Render(id=rid, url=url, source_photo=photo.id, verified=verified))
+        walls = ", ".join(p.wall for p, _ in shots)
+        return done(f"Rendered your room from {len(shots)} sides ({walls}).", renders=[*room.renders, *new])
+
+    picked = best_photo(room)
+    if picked is None:
+        return done("No room photo to render into. Add a photo of a wall.")
+    photo, img, boxes = picked
+    if not boxes:
+        return done(f"None of the furniture is visible from the {photo.wall} wall photo.")
+    image, verified, text = _render_photo(room, photo, img, renderer, checker)
+    rid, url = save(room.id, image, len(room.renders) + 1)
+    new = Render(id=rid, url=url, source_photo=photo.id, verified=verified)
     return done(text, renders=[*room.renders, new])

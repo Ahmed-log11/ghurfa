@@ -253,6 +253,9 @@ class Candidate(ProductInfo):
     score: float
 
 
+READY_BONUS = 0.05   # head start for a product that already has a 3D model (scores run 0 to 1)
+
+
 class Dropped(BaseModel):
     room_type: int = 0
     fits: int = 0
@@ -345,15 +348,15 @@ def match(
         else:
             kept.append(p)
 
-    # Test mode (GHURFA_NO_TRELLIS=1 or GHURFA_NO_SPEND=1, Basma): products that already have a real 3D model
-    # come first and alone, so a test design pays for no new model. Only when one of them passes every
-    # filter above; else nothing changes.
-    from ml.vision.product_to_3d import modelled_ids, no_trellis   # here: matching stays light to import
-    if no_trellis():
-        ready = modelled_ids()
-        if any(p.product_id in ready for p in kept):
-            kept = [p for p in kept if p.product_id in ready]
-            notes.append("test mode: only products that already have a 3D model")
+    # 3D models (Basma). Test modes (GHURFA_NO_TRELLIS / GHURFA_NO_SPEND), or the TRELLIS limit reached:
+    # only products that already have a 3D model, when one of them passes every filter above. Otherwise
+    # they get a small head start (READY_BONUS) in the ranking: chosen when they suit the taste about as
+    # well, never forced, so designs do not all end up with the same few products.
+    from ml.vision.product_to_3d import modelled_ids, ready_only   # here: matching stays light to import
+    ready = modelled_ids()
+    if ready_only() and any(p.product_id in ready for p in kept):
+        kept = [p for p in kept if p.product_id in ready]
+        notes.append("only products that already have a 3D model (test mode or 3D model limit reached)")
 
     if clip_scores is None:
         clip_scores = clip_taste_scores(room.style_dna, [p.product_id for p in kept])
@@ -366,9 +369,10 @@ def match(
                            clip=clip_scores.get(p.product_id),
                            tone=tone_fit(emb.tone(p.product_id), target) if emb is not None else None,
                            palette=pal_scores.get(p.product_id))
+        bonus = READY_BONUS if p.product_id in ready else 0.0
         ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
                                 clip_score=parts.clip, tone_score=parts.tone,
-                                palette_score=parts.palette, score=parts.combine()))
+                                palette_score=parts.palette, score=round(min(1.0, parts.combine() + bonus), 4)))
     ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
 
     if room.style_dna is None or not room.style_dna.styles:

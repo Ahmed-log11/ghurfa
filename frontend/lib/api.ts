@@ -232,8 +232,9 @@ async function imageUrl(path: string, signal?: AbortSignal): Promise<string> {
 // ---------- Screen 6 render tab (Basma) ----------
 
 /** POST /rooms/{id}/render → a new render of the user's room (slow: up to a minute; costs one image). */
-export function makeRender(id: string): Promise<RenderResponse> {
-  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render`, { method: 'POST' });
+export function makeRender(id: string, allWalls = false): Promise<RenderResponse> {
+  // Screen 6 render tab (Basma): allWalls = one realistic photo per photographed wall, for the 360 view
+  return api<RenderResponse>(`/rooms/${encodeURIComponent(id)}/render${allWalls ? '?all_walls=true' : ''}`, { method: 'POST' });
 }
 
 /** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */
