@@ -362,6 +362,7 @@
     "renderMake": "Make a realistic photo",
     "renderAgain": "Make a new photo",
     "renderMaking": "Photographing the room from every side… may take a minute or two",
+    "renderRetry": "Try again",
     "renderTurnHint": "Drag or use the arrows to look around the room",
     "renderTurnLeft": "Turn left",
     "renderTurnRight": "Turn right",

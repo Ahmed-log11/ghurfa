@@ -8,9 +8,11 @@
  * A 360 view of the user's own room with the designed furniture in it: one realistic photo per wall the
  * user photographed (up to 4: north, east, south, west), and the user turns between them like standing
  * in the middle of the room (arrows, drag, keyboard). With fewer than 4 wall photos it shows the walls it has.
- * The photos are made by themselves when the tab opens with none yet, and again whenever the furniture
- * changes (an edit from the assistant), so they always show the current design; otherwise only when the
- * user asks (button), because each wall costs one image-model call.
+ * The photos are made by themselves when the tab opens with none yet, and again whenever the design
+ * changes (an edit from the assistant, a swap), and only then: the photos, the 3D and the plan always
+ * show the same design. There is no "new photo" button: a second photo of the same design would come out
+ * a little different from the image model and no longer match the 3D (and each wall costs one call).
+ * Only when making them failed does a "try again" button show.
  * It waits until the real 3D models (TRELLIS) are ready (modelsReady, from useProductModels), because
  * the render draws those models in their places; without them the image model guesses the layout.
  * Backend: POST /rooms/{id}/render?all_walls=true, GET /rooms/{id}, GET /rooms/{id}/renders/{render_id}/image.
@@ -58,6 +60,7 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [failed, setFailed] = useState(false);     // the last try made no photo: offer "try again"
   const dragFrom = useRef<number | null>(null);
   const current = shots[Math.min(at, Math.max(shots.length - 1, 0))];
 
@@ -83,6 +86,7 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
     setBusy(true);
     setError(null);
     setNote(null);
+    setFailed(false);
     try {
       const res = await makeRender(room.id, true);           // every photographed wall, side by side
       if (res.render) {
@@ -90,9 +94,11 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
         set({ backendRoom: { ...room, renders: fresh.renders ?? [] } });
       } else {
         setNote(res.message);   // kept in English: the backend's own reason (no photo, no furniture yet)
+        setFailed(true);
       }
     } catch (e) {
       setError(errorText(e, lang));
+      setFailed(true);
     } finally {
       setBusy(false);
     }
@@ -167,10 +173,14 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
       )}
 
       <div style={{ position: 'absolute', insetInlineStart: 12, top: 12, display: 'flex', flexDirection: 'column', gap: 6, maxWidth: '70%' }}>
-        <button type="button" className={s.goldBtn} onClick={() => { rendered.current = key; void make(); }}
-          disabled={busy || waiting} aria-busy={busy || waiting}>
-          {busy ? t('renderMaking') : waiting ? t('renderModels') : shots.length ? t('renderAgain') : t('renderMake')}
-        </button>
+        {(busy || waiting) && shots.length > 0 && (
+          <span className={s.small} role="status" style={chip}>{busy ? t('renderMaking') : t('renderModels')}</span>
+        )}
+        {failed && !busy && (
+          <button type="button" className={s.goldBtn} onClick={() => { rendered.current = key; void make(); }}>
+            {t('renderRetry')}
+          </button>
+        )}
         {shots.length > 0 && photoWalls.size < 4 && (
           <span className={s.small} style={chip}>{t('renderMoreWalls', { n: photoWalls.size })}</span>
         )}
