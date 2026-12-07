@@ -249,14 +249,15 @@ function standHeight(it: Item, items: Item[]): number {
   return host ? host.h_cm * M : 0;
 }
 
-// Curtains on every window, the same as the realistic photo (backend/tools/render.py curtain_panels):
-// two panels from the ceiling to the floor, each 12 cm over the window edge and 30 cm over the wall,
-// 8 cm in front of the wall, light linen. Strips at two depths make the folds; like the walls, they are
+// Curtains on every window, the same as the realistic photo asks for (backend/tools/render.py CURTAINS):
+// a thin rod 15 cm above the window, and two panels from it to the floor, each 12 cm over the window edge
+// and 30 cm over the wall, 8 cm in front of the wall, light linen. Strips at two depths make the folds; like the walls, they are
 // seen only from inside, so the curtains of a hidden near wall hide with it.
 const CURTAIN_IN = 0.12;
 const CURTAIN_OUT = 0.3;
 const CURTAIN_GAP = 0.08;
 const CURTAIN_STRIP = 0.05;
+const CURTAIN_ROD_ABOVE = 0.15;
 
 function Curtains({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
   const len = o.wall === 'north' || o.wall === 'south' ? W : L;
@@ -265,10 +266,17 @@ function Curtains({ o, W, L, H }: { o: Opening; W: number; L: number; H: number 
   const panels = [[a0 - CURTAIN_OUT, a0 + CURTAIN_IN], [a1 - CURTAIN_IN, a1 + CURTAIN_OUT]]
     .map(([s0, s1]) => [Math.max(0.02, s0), Math.min(len - 0.02, s1)])
     .filter(([s0, s1]) => s1 - s0 > 0.05);
-  const top = H - 0.04;
+  const top = Math.min(H - 0.04, SILL + Math.min(WINDOW_H, H - SILL - 0.1) + CURTAIN_ROD_ABOVE);
   const bottom = 0.02;
+  const rodFrom = Math.max(0.02, a0 - CURTAIN_OUT - 0.05);
+  const rodTo = Math.min(len - 0.02, a1 + CURTAIN_OUT + 0.05);
+  const rod = onWall(o.wall, (rodFrom + rodTo) / 2, W, L, CURTAIN_GAP);
   return (
     <>
+      <mesh position={[rod.x, top + 0.015, rod.z]} rotation={[0, rod.ry, Math.PI / 2]}>
+        <cylinderGeometry args={[0.012, 0.012, rodTo - rodFrom, 12]} />
+        <meshStandardMaterial color="#B8AE9C" metalness={0} roughness={0.5} />
+      </mesh>
       {panels.flatMap(([s0, s1], k) => {
         const n = Math.max(2, Math.round((s1 - s0) / CURTAIN_STRIP));
         const w = (s1 - s0) / n;

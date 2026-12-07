@@ -136,9 +136,11 @@ def test_prompt_lists_items_with_catalog_sizes(room):
     ('Sure! {"items": [{"n": 1, "present": true, "in_box": false}, {"n": 2, "present": true, "in_box": true}]}', False, [1]),
     ('{"items": [{"n": 1, "present": true, "in_box": true}]}', False, [2]),
     ("I cannot tell.", False, [1, 2]),
-    # a second bed the image model added: piece 0 (rt.EXTRA)
+    # a second bed the image model added: piece 0 (rt.EXTRA); curtains listed as extra do not count
     ('{"items": [{"n": 1, "present": true, "in_box": true}, {"n": 2, "present": true, "in_box": true}], '
      '"extra": ["bed"]}', False, [0]),
+    ('{"items": [{"n": 1, "present": true, "in_box": true}, {"n": 2, "present": true, "in_box": true}], '
+     '"extra": ["curtains"]}', True, []),
 ])
 def test_check_answer_is_parsed_safely(text, ok, missing):
     assert rt.parse_check(text, 2) == (ok, missing)
@@ -458,9 +460,9 @@ def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
     assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt
 
 
-def test_when_the_image_model_keeps_moving_a_piece_the_exact_preview_is_shown(room):
+def test_when_the_image_model_keeps_adding_furniture_the_exact_preview_is_shown(room):
     out = render(initial_state(room), (lambda *a: Image.new("RGB", a[0].size, (10, 10, 10)),
-                                       lambda guide, img, boxes: (False, [1])))
+                                       lambda guide, img, boxes: (False, [rt.EXTRA, 1])))
     assert "exact preview" in out["events"][0].text
     assert out["room"].renders[-1].verified is False
 
@@ -504,16 +506,23 @@ def test_all_walls_makes_one_render_per_wall_photo(room, tmp_path, monkeypatch):
     assert "2 sides" in out["events"][0].text
 
 
-def test_every_window_gets_two_curtain_panels():
-    from backend.schemas.room import Opening, RoomInfo
-    from backend.tools.render import curtain_panels
-    info = RoomInfo(type="bedroom", width_cm=350, length_cm=450, height_cm=280, qibla_deg=244)
-    window = Opening(kind="window", wall="north", offset_cm=95, width_cm=160, confidence=1, confirmed=True)
-    door = Opening(kind="door", wall="west", offset_cm=30, width_cm=90, confidence=1, confirmed=True)
-    panels = curtain_panels(info, [window, door])
-    assert len(panels) == 2                                              # the door gets none
-    xs = sorted(round(p[0][0]) for p in panels)
-    assert xs == [65, 243] and all(abs(p[0][1] - 8) < 1e-6 for p in panels)   # beside the window, 8 cm off the wall
+def test_curtains_are_made_by_the_image_model_on_a_rod_above_the_window():
+    from backend.tools.render import CURTAINS, ItemBox, render_prompt
+    from backend.schemas.room import Item
+    bed = Item(product_id="p_0001", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1, x_cm=100, y_cm=100, reason="x")
+    text = render_prompt([ItemBox(0, bed, (0, 0, 100, 100), 300.0)], {}, size=(1000, 800))
+    assert CURTAINS in text and "above the top of the window" in CURTAINS and "exactly two" in CURTAINS
+
+
+def test_a_piece_a_little_off_keeps_the_realistic_photo(room):
+    real = Image.new("RGB", SIZE, (10, 200, 10))                     # what the image model made
+    out = render(initial_state(room), (lambda pasted, guide, refs, prompt: real.resize(pasted.size),
+                                       lambda guide, img, boxes: (False, [1])))
+    r = out["room"].renders[-1]
+    assert r.verified is False and "exact preview" not in out["events"][0].text
+    from backend.nodes.render import renders_dir
+    saved = Image.open(renders_dir() / room.id / f"{r.id}.png")
+    assert saved.convert("RGB").getpixel((5, 5)) == (10, 200, 10)       # the realistic try, not the 3D drawing
 
 
 def test_added_furniture_fails_the_check_even_with_small_pieces(room, monkeypatch):

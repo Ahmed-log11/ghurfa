@@ -407,9 +407,17 @@ def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
 # A bed from the store often comes as a bare frame and mattress (or a 3D model of one): in the photo it is
 # made, so the room looks lived in. Bedding only: the frame keeps its shape, size and place.
 # The same bedding in every wall's photo, so the 360 views show one room, not a new bed each time.
-BED_MADE = ("Every bed is neatly made with this exact bedding (the only thing you may add): a soft light grey "
+BED_MADE = ("Every bed is neatly made with this exact bedding: a soft light grey "
             "duvet over the mattress, folded back a little at the top, and four pillows against the headboard, "
             "two white in front of two light grey. Keep the bed frame, its colour, size and place exactly.")
+
+
+# Curtains are the image model's job (drawn flat in the photo they looked fake): the same on every wall and in
+# the 3D (RoomView3D.tsx Curtains): a thin rod just above the window, two panels to the floor at its sides.
+CURTAINS = ("Add curtains to every window you can see: a thin curtain rod about 15 cm above the top of the "
+            "window, a little wider than it, and exactly two floor-length panels of light linen (off-white) "
+            "hanging from it, one gathered at each side of the window with soft natural folds, leaving the "
+            "glass open. No other curtains anywhere.")
 
 
 def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, int] | None = None,
@@ -437,10 +445,9 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece "
         "is and how it is turned, as in image 1, even if it is seen from the side. Do not rotate a bed to face "
         "the camera. Do not move, resize, replace or remove any piece.",
-        "Do not change the walls, doors, windows, curtains, floor, ceiling or camera angle. Do not add anything.",
-        "Every window has light linen curtains, floor length, hung from the ceiling on both sides (drawn flat in "
-        "image 1): make them real soft fabric with natural folds, keep their place and colour. Exactly two curtain "
-        "panels per window and no curtains anywhere else.",
+        "Do not change the walls, doors, windows, floor, ceiling or camera angle. Do not add anything except "
+        "the curtains and bedding described here.",
+        CURTAINS,
         *([BED_MADE] if any(b.item.category == "bed" for b in boxes) else []),
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
@@ -479,6 +486,8 @@ CHECK_PROMPT = (
 
 # piece number 0 in the check's answer: furniture the image model added that is in no box (a second bed)
 EXTRA = 0
+EXTRA_WORDS = ("bed", "wardrobe", "closet", "sofa", "couch", "table", "desk", "chair", "dresser", "cabinet",
+               "shelf", "shelves", "bench", "armchair")
 
 
 # ---------------------------------------------------------------------------
@@ -552,7 +561,8 @@ def parse_check(text: str, n_items: int) -> tuple[bool, list[int]]:
         answer = json.loads(text[start:end])
         found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box")) and bool(i.get("turned", True))
                  for i in answer.get("items", [])}
-        extra = bool(answer.get("extra"))
+        # only real furniture counts (the checker sometimes lists curtains or a lamp anyway)
+        extra = any(word in str(e).lower() for e in answer.get("extra") or [] for word in EXTRA_WORDS)
     except (ValueError, KeyError, TypeError, AttributeError):
         return False, list(range(1, n_items + 1))
     missing = ([EXTRA] if extra else []) + [n for n in range(1, n_items + 1) if not found.get(n, False)]
@@ -615,57 +625,6 @@ def wall_texture(photo: Image.Image, corners: list[tuple[float, float]], wall: W
     return photo.convert("RGB").transform((w, h), Image.Transform.PERSPECTIVE, coeffs, Image.Resampling.BICUBIC)
 
 
-# Curtains on every window (the only thing added that is not a catalog product): two panels from the
-# ceiling to the floor, each covering CURTAIN_IN of the window edge and CURTAIN_OUT of the wall beside it,
-# hung CURTAIN_GAP in front of the wall. The 3D tab draws the same panels (RoomView3D.tsx).
-CURTAIN_IN_CM, CURTAIN_OUT_CM, CURTAIN_GAP_CM = 12.0, 30.0, 8.0
-CURTAIN_COLOUR = (233, 225, 211)          # light linen: goes with every style and wall colour
-CURTAIN_FOLD_CM = 7.0                     # one fold of the fabric
-
-
-def curtain_panels(room: RoomInfo, openings) -> list[np.ndarray]:
-    """Every curtain panel as 4 room points (cm): top-left, top-right, bottom-right, bottom-left."""
-    out = []
-    for o in openings:
-        if o.kind != "window":
-            continue
-        left, right, inward = _wall_frame(o.wall, room)
-        length = room.wall_length(o.wall)
-        # offset_cm runs from the wall end nearest the origin; _wall_frame runs from the left end as seen
-        a0 = o.offset_cm if o.wall in ("north", "east") else length - o.offset_cm - o.width_cm
-        a1 = a0 + o.width_cm
-        top, bottom = room.height_cm - 4, 2.0
-        for s0, s1 in ((a0 - CURTAIN_OUT_CM, a0 + CURTAIN_IN_CM), (a1 - CURTAIN_IN_CM, a1 + CURTAIN_OUT_CM)):
-            s0, s1 = max(2.0, s0), min(length - 2.0, s1)
-            if s1 - s0 < 5:
-                continue
-            base = left + inward * CURTAIN_GAP_CM
-            pts = [base + right * a + np.array([0, 0, z]) for a, z in ((s0, top), (s1, top), (s1, bottom), (s0, bottom))]
-            out.append(np.array(pts))
-    return out
-
-
-def draw_curtains(photo: Image.Image, cam: "Camera", room: RoomInfo, openings) -> Image.Image:
-    """Curtain panels drawn into the photo as soft vertical folds. Panels behind the phone are skipped."""
-    layer = Image.new("RGBA", photo.size, (0, 0, 0, 0))
-    d = ImageDraw.Draw(layer)
-    for panel in curtain_panels(room, openings):
-        width = np.linalg.norm(panel[1] - panel[0])
-        n = max(4, int(width / 1.5))                                   # thin strips: the folds shade smoothly
-        for k in range(n):
-            t0, t1 = k / n, (k + 1) / n
-            quad = [panel[0] + (panel[1] - panel[0]) * t0, panel[0] + (panel[1] - panel[0]) * t1,
-                    panel[3] + (panel[2] - panel[3]) * t1, panel[3] + (panel[2] - panel[3]) * t0]
-            u, v, dep = cam.project(np.array(quad))
-            if (dep <= MIN_DEPTH_CM).any():
-                continue
-            along = (t0 + t1) / 2 * width                             # cm across the panel
-            shade = 0.94 + 0.06 * math.sin(2 * math.pi * along / (2 * CURTAIN_FOLD_CM))   # soft folds
-            colour = tuple(int(c * shade) for c in CURTAIN_COLOUR) + (250,)
-            d.polygon(list(zip(u.tolist(), v.tolist())), fill=colour)
-    return Image.alpha_composite(photo.convert("RGBA"), layer).convert("RGB")
-
-
 def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | None = None,
                      wall: Wall | None = None, corners: list[tuple[float, float]] | None = None,
                      openings=()) -> Image.Image:
@@ -675,7 +634,7 @@ def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | 
     drawn from the camera's angle (backend/tools/render3d.py). Products without one, or when no
     room is given, are pasted from their front photo (or a labelled block if there is no photo).
     corners: the wall's 4 corners in the photo, so the 3D models use the real camera.
-    openings: the room's doors and windows; every window gets curtains, drawn before the furniture.
+    openings: the room's doors and windows (kept for callers; curtains are now the image model's job, CURTAINS).
     """
     out = photo.convert("RGB")
     three_d: list[ItemBox] = []
@@ -683,7 +642,6 @@ def composite_render(photo: Image.Image, boxes: list[ItemBox], room: RoomInfo | 
         from backend.tools import render3d
 
         cam = camera(wall, room, out.size, corners)
-        out = draw_curtains(out, cam, room, openings)
         on_floor = [b.item for b in boxes if b.base_cm == 0]     # a lamp on a nightstand casts no floor shadow
         out = render3d.floor_shadows(out, on_floor, cam)
         out = render3d.wall_shadows(out, on_floor, cam, room, wall)

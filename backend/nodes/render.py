@@ -120,6 +120,7 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
     pasted = rt.composite_render(img, boxes, room.room, photo.wall, photo.corners, room.openings)
     result, verified, tries = None, False, 0
     missing: list[int] = []
+    best: tuple[int, Image.Image] | None = None     # the realistic try with the fewest problems (no added furniture)
     if renderer is not None:
         names = rt.product_names()
         # pieces drawn from a real 3D model get no product photo: the studio photo's front angle made
@@ -157,17 +158,21 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
             if passed:
                 verified = True
                 break
+            if rt.EXTRA not in missing and (best is None or len(missing) < best[0]):
+                best = (len(missing), candidate)
 
-    # the image model moved or turned a big piece in every try: show the 3D models drawn into the photo
-    # instead, so what the user sees always follows the solver's layout and the 3D (never wrong)
-    fell_back = result is not None and not verified and checker is not None and bool(missing)
+    # not checked as right: the realistic try with the fewest problems is kept (a piece a little off its spot
+    # still looks real); only when every try added furniture (a second bed) is the exact 3D drawing shown
+    fell_back = result is not None and not verified and checker is not None and bool(missing) and best is None
+    if not verified and best is not None:
+        result = best[1]
     if fell_back:
         result = None
     simple = result is None
     if simple:
         result = pasted
     if fell_back:
-        text = (f"The image model moved or turned some pieces in {tries} tries, so this is the exact preview "
+        text = (f"The image model added furniture in {tries} tries, so this is the exact preview "
                 f"of your design: {len(boxes)} items drawn from their 3D models in your {photo.wall} wall photo.")
     elif simple:
         text = f"Made a simple preview of {len(boxes)} items in your {photo.wall} wall photo."
