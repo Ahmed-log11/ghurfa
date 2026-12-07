@@ -105,3 +105,39 @@ def test_impossible_room_returns_a_fit_request(impossible_result):
 def test_fit_request_never_changes_sizes(impossible_result):
     for b, a in zip(impossible_room()["items"], impossible_result["room"]["items"]):
         assert (a["w_cm"], a["d_cm"], a["h_cm"]) == (b["w_cm"], b["d_cm"], b["h_cm"])
+
+
+# --- table lamps and small decor stand on the nightstands, not on the floor ---
+
+def _bedroom_with_lamp_and_decor(lamp_h=23):
+    return room(350, 450, [
+        item("bed", 187, 222, 121, pid="p_4004"),
+        item("nightstand", 45, 36, 59, pid="p_4041"),
+        item("nightstand", 45, 36, 59, pid="p_4041"),
+        item("lighting", 14, 14, lamp_h, pid="p_5752"),
+        item("decor", 10, 10, 18, pid="p_5888"),
+    ], [door("west", 30)])
+
+
+def test_table_lamp_and_decor_go_on_the_nightstands():
+    out = solve(_bedroom_with_lamp_and_decor(), seed=0)
+    items = out["room"]["items"]
+    stands = [(it["x_cm"], it["y_cm"]) for it in items if it["category"] == "nightstand"]
+    assert (items[3]["x_cm"], items[3]["y_cm"]) in stands      # lamp on a nightstand
+    assert (items[4]["x_cm"], items[4]["y_cm"]) in stands      # decor on the other one
+    assert (items[3]["x_cm"], items[3]["y_cm"]) != (items[4]["x_cm"], items[4]["y_cm"])
+    assert out["room"]["checks"]["all_rules_pass"] is True
+
+
+def test_a_piece_on_a_nightstand_is_not_an_overlap():
+    r = _bedroom_with_lamp_and_decor()
+    placed = solve(r, seed=0)["room"]
+    rules = {o.id: o for o in check(placed)}
+    assert rules["safety_margin_5"].passed and rules["lighting_against_wall"].passed
+
+
+def test_a_floor_lamp_stays_on_the_floor():
+    out = solve(_bedroom_with_lamp_and_decor(lamp_h=160), seed=0)
+    items = out["room"]["items"]
+    stands = [(it["x_cm"], it["y_cm"]) for it in items if it["category"] == "nightstand"]
+    assert (items[3]["x_cm"], items[3]["y_cm"]) not in stands

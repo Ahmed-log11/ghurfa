@@ -10,6 +10,7 @@ import csv
 import io
 import os
 import re
+import shutil
 import sys
 from pathlib import Path
 
@@ -21,9 +22,46 @@ from PIL import Image
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CATALOG_DIR = REPO_ROOT / "data" / "catalog"
 MODELS_DIR = CATALOG_DIR / "models"      # .glb files go here
+# Models already paid for, kept in git so every machine and the deploy start with them (never paid twice).
+# Copied into MODELS_DIR when a product has no file there yet. Add new ones with: python ml\vision\product_to_3d.py --save-seed
+SEED_DIR = CATALOG_DIR / "models_seed"
 
 TRELLIS_URL = "https://fal.run/fal-ai/trellis-2"
-MAX_STRETCH = 0.15     # more than 15% difference between axes = the 3D shape is off
+MAX_STRETCH = 0.20     # more than 20% difference between axes = the 3D shape is off
+NO_TRELLIS = {"rug"}   # flat pieces: TRELLIS cannot make them, the box with the photo on top is better
+
+
+def seed(pid: str) -> None:
+    """Copies this product's saved model (and its .box marker) from SEED_DIR if MODELS_DIR has none."""
+    src = SEED_DIR / f"{pid}.glb"
+    if not src.exists() or (MODELS_DIR / f"{pid}.glb").exists():
+        return
+    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, MODELS_DIR / f"{pid}.glb")
+    if (SEED_DIR / f"{pid}.box").exists():
+        shutil.copyfile(SEED_DIR / f"{pid}.box", MODELS_DIR / f"{pid}.box")
+
+
+def seed_all() -> int:
+    """Copies every saved model that MODELS_DIR does not have yet. Returns how many were copied."""
+    before = len(list(MODELS_DIR.glob("*.glb"))) if MODELS_DIR.exists() else 0
+    for src in SEED_DIR.glob("*.glb") if SEED_DIR.exists() else []:
+        seed(src.stem)
+    return len(list(MODELS_DIR.glob("*.glb"))) - before if MODELS_DIR.exists() else 0
+
+
+def save_seed() -> int:
+    """Copies every finished model (and marker) from MODELS_DIR into SEED_DIR, to commit them. Skips _raw files."""
+    SEED_DIR.mkdir(parents=True, exist_ok=True)
+    n = 0
+    for glb in MODELS_DIR.glob("*.glb"):
+        if glb.stem.endswith(("_raw", "_trial")):
+            continue
+        shutil.copyfile(glb, SEED_DIR / glb.name)
+        if glb.with_suffix(".box").exists():
+            shutil.copyfile(glb.with_suffix(".box"), SEED_DIR / glb.with_suffix(".box").name)
+        n += 1
+    return n
 
 
 # --- Part 2: photo -> 3D model with TRELLIS.2 on fal.ai ---
@@ -64,6 +102,14 @@ def scale_to_catalog(raw_path: Path, out_path: Path, w_cm: float, d_cm: float, h
     # this stretches each axis to the real size in metres
     sx, sy, sz = w_cm / 100 / ex, h_cm / 100 / ey, d_cm / 100 / ez
     scene.apply_transform(np.diag([sx, sy, sz, 1.0]))
+
+    # this makes every material non-metal: TRELLIS often marks furniture as metal (metallicFactor 1),
+    # and three.js draws metal with no reflection map almost black, so the real colours would not show
+    for geom in scene.geometry.values():
+        material = getattr(geom.visual, "material", None)
+        if isinstance(material, trimesh.visual.material.PBRMaterial):
+            material.metallicFactor = 0.0
+            material.metallicRoughnessTexture = None
 
     # this moves it so it is centred and its bottom is on the floor (y = 0)
     (x0, y0, z0), (x1, _, z1) = scene.bounds
@@ -119,7 +165,11 @@ def fallback_box(image_path: Path, out_path: Path, w_cm: float, d_cm: float, h_c
             uv += [(strip_u, 0.5)] * 4
 
     mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
-    mesh.visual = trimesh.visual.TextureVisuals(uv=uv, image=texture)
+    # this sets a plain, non-metal material: without metallicFactor=0 glTF counts it as metal (1.0),
+    # and three.js draws metal without a reflection map as almost black
+    material = trimesh.visual.material.PBRMaterial(baseColorTexture=texture, baseColorFactor=[255, 255, 255, 255],
+                                                   metallicFactor=0.0, roughnessFactor=0.9)
+    mesh.visual = trimesh.visual.TextureVisuals(uv=uv, material=material)
     out_path.parent.mkdir(parents=True, exist_ok=True)
     mesh.export(out_path)
     return out_path
@@ -232,10 +282,13 @@ def make_trellis(row: dict) -> bool:
     try:
         photos = chosen_photos(pid)              # best photos, picked by Gemini (or by you)
         raw_path = MODELS_DIR / f"{pid}_raw.glb"
-        try:
-            raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
-        except httpx.HTTPStatusError:           # fal refused the local photo: use the store's link
-            raw = generate_glb(row["image_url"], raw_path)
+        if raw_path.exists():                   # TRELLIS was already paid for this product: reuse its answer
+            raw = raw_path
+        else:
+            try:
+                raw = generate_glb(as_data_uri(photos["3d"]) if photos else row["image_url"], raw_path)
+            except httpx.HTTPStatusError:       # fal refused the local photo: use the store's link
+                raw = generate_glb(row["image_url"], raw_path)
         stretch = scale_to_catalog(raw, trial, w, d, h)
         if stretch > MAX_STRETCH:
             print(f"{pid}: stretch {stretch:.0%}, keeping the box")
@@ -264,6 +317,7 @@ def make_box(row: dict, trellis_tried: bool = False) -> Path:
 
 def model_kind(pid: str) -> str | None:
     """"trellis", "box", or None if there is no 3D file yet."""
+    seed(pid)
     if not (MODELS_DIR / f"{pid}.glb").exists():
         return None
     return "box" if (MODELS_DIR / f"{pid}.box").exists() else "trellis"
@@ -271,6 +325,7 @@ def model_kind(pid: str) -> str | None:
 
 def trellis_used() -> int:
     """How many products TRELLIS was already paid for: real models, plus tries that failed."""
+    seed_all()
     if not MODELS_DIR.exists():
         return 0
     used = 0
@@ -283,6 +338,9 @@ def trellis_used() -> int:
 
 def worth_trying_trellis(pid: str) -> bool:
     """True if a real model could still be made: no file yet, or a box for which TRELLIS was never tried."""
+    row = load_catalog().get(pid)
+    if row is not None and row.get("category") in NO_TRELLIS:
+        return False
     marker = MODELS_DIR / f"{pid}.box"
     return model_kind(pid) is None or (marker.exists() and marker.read_text() != "tried")
 
@@ -302,7 +360,8 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
     if kind:
         return final, kind
 
-    # 2. this asks TRELLIS for a real model
+    # 2. this asks TRELLIS for a real model (never for flat pieces like rugs)
+    use_trellis = use_trellis and row.get("category") not in NO_TRELLIS
     if use_trellis and make_trellis(row):
         return final, "trellis"
 
@@ -332,6 +391,10 @@ def load_catalog() -> dict[str, dict]:
 if __name__ == "__main__":
     # one product:      python ml\vision\product_to_3d.py p_2006
     # box only (free):  python ml\vision\product_to_3d.py p_2008 --box
+    # keep the models you made (to commit them): python ml\vision\product_to_3d.py --save-seed
+    if sys.argv[1:] == ["--save-seed"]:
+        print(f"saved {save_seed()} models to {SEED_DIR}")
+        sys.exit(0)
     catalog = load_catalog()
     pid = sys.argv[1]
     path, kind = model_for(catalog[pid], use_trellis="--box" not in sys.argv)

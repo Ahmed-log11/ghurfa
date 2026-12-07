@@ -32,6 +32,7 @@ def catalog(tmp_path, monkeypatch):
     """A one-product catalog with two photos, in a temp folder. No API keys."""
     monkeypatch.setattr(p3d, "CATALOG_DIR", tmp_path)
     monkeypatch.setattr(p3d, "MODELS_DIR", tmp_path / "models")
+    monkeypatch.setattr(p3d, "SEED_DIR", tmp_path / "models_seed")
     monkeypatch.delenv("FAL_KEY", raising=False)
     monkeypatch.delenv("GEMINI_API_KEY", raising=False)
     with open(tmp_path / "products.csv", "w", newline="", encoding="utf-8") as f:
@@ -227,3 +228,47 @@ def test_render_pastes_the_front_photo(catalog):
     Image.new("RGB", (40, 30), (0, 200, 0)).save(catalog / "images" / "p_2008_b.jpg")
     r, g, b = rt.front_image("p_2008").getpixel((0, 0))
     assert g > 180 and r < 30 and b < 30                       # the green front photo, not the main one
+
+
+# --- saved models (models_seed), rugs, and reusing a paid TRELLIS answer ---
+
+def test_seed_model_is_used_without_paying(monkeypatch):
+    p3d.SEED_DIR.mkdir(parents=True)
+    (p3d.SEED_DIR / "p_2008.glb").write_bytes(b"glTF")              # made on another machine
+    monkeypatch.setattr(p3d, "generate_glb", lambda *a, **k: pytest.fail("TRELLIS must not be called"))
+    assert p3d.model_kind("p_2008") == "trellis"
+    assert not p3d.worth_trying_trellis("p_2008")
+    assert (p3d.MODELS_DIR / "p_2008.glb").exists()
+
+
+def test_seed_box_marker_keeps_a_failed_try_failed():
+    p3d.SEED_DIR.mkdir(parents=True)
+    (p3d.SEED_DIR / "p_2008.glb").write_bytes(b"glTF")
+    (p3d.SEED_DIR / "p_2008.box").write_text("tried")                 # TRELLIS already failed and was paid
+    assert p3d.model_kind("p_2008") == "box"
+    assert not p3d.worth_trying_trellis("p_2008")
+    assert p3d.trellis_used() == 1
+
+
+def test_rugs_never_go_to_trellis(monkeypatch, tmp_path):
+    rug = dict(NIGHTSTAND, product_id="p_0009", category="rug", height_cm="1")
+    with open(tmp_path / "products.csv", "a", newline="", encoding="utf-8") as f:
+        csv.DictWriter(f, COLUMNS).writerow(rug)
+    monkeypatch.setattr(p3d, "generate_glb", lambda *a, **k: pytest.fail("TRELLIS must not be called"))
+    assert not p3d.worth_trying_trellis("p_0009")
+
+
+def test_paid_raw_answer_is_reused(monkeypatch):
+    calls = []
+
+    def gen(url, out, resolution=512):
+        calls.append(url)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        trimesh.creation.box((0.45, 0.59, 0.36)).export(out)
+        return out
+    monkeypatch.setattr(p3d, "generate_glb", gen)
+    row = p3d.load_catalog()["p_2008"]
+    p3d.make_trellis(row)
+    (p3d.MODELS_DIR / "p_2008.glb").unlink(missing_ok=True)
+    p3d.make_trellis(row)                                             # second time: the saved _raw answer
+    assert len(calls) == 1

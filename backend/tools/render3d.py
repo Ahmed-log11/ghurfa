@@ -124,13 +124,14 @@ def match_colours(m: Mesh, photo: Image.Image | None, room_photo: Image.Image | 
     return Mesh(m.P, m.F, m.uv, None if tex is None else repaint(tex), repaint(m.colour.astype(float)))
 
 
-def place(item: Item, glb: Path) -> Mesh:
-    """Model space (x = width, y = up, z = depth, front +z) -> the item's spot in the room."""
+def place(item: Item, glb: Path, base_cm: float = 0.0) -> Mesh:
+    """Model space (x = width, y = up, z = depth, front +z) -> the item's spot in the room.
+    base_cm: how high it stands (a table lamp on a nightstand: the nightstand's height)."""
     V, F, uv, tex, colour = load_glb(glb)
     rad = math.radians(item.rotation_deg or 0)
     c, s = math.cos(rad), math.sin(rad)
     dx, dy, up = V[:, 0], V[:, 2], V[:, 1]
-    P = np.stack([item.x_cm + dx * c - dy * s, item.y_cm + dx * s + dy * c, up], axis=1)
+    P = np.stack([item.x_cm + dx * c - dy * s, item.y_cm + dx * s + dy * c, up + base_cm], axis=1)
     return Mesh(P, F, uv, tex, colour)
 
 
