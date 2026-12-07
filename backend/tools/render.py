@@ -460,6 +460,7 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "the curtains and bedding described here.",
         CURTAINS,
         *([BED_MADE] if any(b.item.category == "bed" for b in boxes) else []),
+        ONCE,
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
         "",
@@ -564,6 +565,7 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
         "the curtains and bedding described here.",
         CURTAINS,
         *([BED_MADE] if any(b.item.category == "bed" for bs in boxes for b in bs) else []),
+        ONCE,
     ]
     for k, wall in enumerate(walls):
         lines += ["", f"Photo {k + 1}, {GRID_PLACES[k]} of the grid (looking at the {wall} wall): "
@@ -584,6 +586,12 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
             lines.append(f"In the last try these pieces of photo {k + 1} were missing or moved: {moved}. "
                          "Keep them exactly where they are.")
     return "\n".join(lines)
+
+
+# A piece cut off by the photo's edge (a bed seen from its side, close to the phone) came back as two beds:
+# the image model "completed" the cut part as a second piece.
+ONCE = ("Each listed piece appears exactly once in its photo. A piece cut off by the edge of a photo stays cut off "
+        "at that edge: never draw a second copy of it, whole or in part, anywhere else.")
 
 
 CHECK_PROMPT = (

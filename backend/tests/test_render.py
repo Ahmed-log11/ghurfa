@@ -639,3 +639,12 @@ def test_the_walls_of_one_room_always_come_from_the_same_try(room, tmp_path, mon
     made = out["room"].renders[len(room.renders):]
     seen = {Image.open(renders_dir() / room.id / f"{r.id}.png").convert("RGB").getpixel((5, 5)) for r in made}
     assert len(calls) == 2 and seen == {(200, 0, 0)}           # two tries, never a mix of red and blue walls
+
+
+def test_a_cut_off_piece_is_never_drawn_twice():
+    from backend.tools.render import ONCE, ItemBox, grid_prompt, render_prompt
+    from backend.schemas.room import Item
+    bed = Item(product_id="p_0001", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1, x_cm=100, y_cm=100, reason="x")
+    box = ItemBox(0, bed, (0, 0, 100, 100), 300.0)
+    assert ONCE in render_prompt([box], {}, size=(1000, 800))
+    assert ONCE in grid_prompt(["north", "east"], [[box], []], {}, [(1000, 800)] * 2, [[""]], [[None]])

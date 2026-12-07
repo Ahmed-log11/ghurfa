@@ -197,14 +197,35 @@ function oakFloor(W: number, L: number, base?: [number, number, number] | null):
 }
 
 /** Inside: where to look first, the photographed wall of the realistic photo (or north). */
-function lookAt(viewFrom: Wall | null | undefined, W: number, L: number): [number, number, number] {
+function lookAt(viewFrom: Wall | null | undefined, eye: [number, number, number]): [number, number, number] {
   const d = 0.01;                                        // a hair in front: OrbitControls turns around it
+  const [x, y, z] = eye;
   switch (viewFrom) {
-    case 'south': return [W / 2, EYE, L / 2 + d];
-    case 'east': return [W / 2 + d, EYE, L / 2];
-    case 'west': return [W / 2 - d, EYE, L / 2];
-    default: return [W / 2, EYE, L / 2 - d];
+    case 'south': return [x, y, z + d];
+    case 'east': return [x + d, y, z];
+    case 'west': return [x - d, y, z];
+    default: return [x, y, z - d];
   }
+}
+
+/** Inside: where the walker stands: the middle of the room, or the nearest free spot to it (not inside the bed
+ *  or a wardrobe), at least 40 cm from the walls and 30 cm from any standing piece (m, three axes). */
+function freeSpot(items: Item[], W: number, L: number): [number, number, number] {
+  const gap = 0.3;
+  const blocked = (x: number, z: number) => items.some((it) => {
+    if (it.category === 'rug') return false;
+    const [fw, fd] = footprint(it);
+    return Math.abs(x - it.x_cm! * M) < (fw * M) / 2 + gap && Math.abs(z - it.y_cm! * M) < (fd * M) / 2 + gap;
+  });
+  let best: [number, number] = [W / 2, L / 2];
+  let bestD = Infinity;
+  for (let x = 0.4; x <= W - 0.4 + 1e-6; x += 0.1) {
+    for (let z = 0.4; z <= L - 0.4 + 1e-6; z += 0.1) {
+      const d = (x - W / 2) ** 2 + (z - L / 2) ** 2;
+      if (d < bestD && !blocked(x, z)) { best = [x, z]; bestD = d; }
+    }
+  }
+  return [best[0], EYE, best[1]];
 }
 
 function OpeningPlane({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
@@ -351,6 +372,9 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, colours,
   photos: Partial<Record<Wall, Texture>>; projectors: Projector[]; colours: RenderColours; turn: MutableRefObject<((step: number) => void) | null>;
 }) {
   const roomGroup = useRef<Group>(null);
+  // walking inside: only the furniture takes the realistic photos (walls are the user's own photos, so a piece
+  // the image model drew a little off its spot never shows as a ghost on a wall or the floor)
+  const furniture = useRef<Group>(null);
   const W = room.room.width_cm * M;
   const L = room.room.length_cm * M;
   const H = room.room.height_cm * M;
@@ -358,7 +382,8 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, colours,
   const far = Math.max(W, L);
   const floor = useMemo(() => (inside ? oakFloor(W, L, colours.floor) : null), [inside, W, L, colours.floor]);
   // inside, the scene is not centred: the room's own corner is the origin, the camera stands in its middle
-  const eye: [number, number, number] = [W / 2, EYE, L / 2];
+  // inside: the nearest free spot to the middle of the room (not inside the bed)
+  const eye = useMemo(() => freeSpot(items, W, L), [items, W, L]);
   const camera = inside ? { fov: 75, position: eye, near: 0.05 } : { fov: 35, position: startCamera(viewFrom, far) };
 
   return (
@@ -387,6 +412,7 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, colours,
         {room.openings.filter((o) => !photos[o.wall]).map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
         {/* a wall with its own photo shows its own window as it is (its curtains too, if it has any) */}
         {room.openings.filter((o) => o.kind === 'window' && !photos[o.wall]).map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}
+        <group ref={furniture}>
         {items.map((it, i) => (
           // rotation_deg is clockwise seen from above; three's y rotation is counter-clockwise from above.
           <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, standHeight(it, items), it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>
@@ -397,14 +423,15 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, colours,
             </Fallback>
           </group>
         ))}
+        </group>
       </group>
       <ContactShadows position={inside ? [W / 2, 0.001, L / 2] : [0, 0.001, 0]} scale={far * 2} blur={2.4} far={2.5} opacity={0.35} />
       {inside
         // standing in the middle: dragging turns the head (all the way round, a little up and down)
-        ? <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={-0.35} target={lookAt(viewFrom, W, L)}
+        ? <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={-0.35} target={lookAt(viewFrom, eye)}
             minPolarAngle={Math.PI * 0.3} maxPolarAngle={Math.PI * 0.7} />
         : <OrbitControls enablePan={false} minDistance={far * 0.8} maxDistance={far * 3.5} maxPolarAngle={Math.PI / 2.15} target={[0, 0.6, 0]} />}
-      {inside && <PhotoProjection target={roomGroup} projectors={projectors} />}
+      {inside && <PhotoProjection target={furniture} projectors={projectors} />}
       {inside && <Turner turn={turn} />}
     </Canvas>
   );

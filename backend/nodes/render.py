@@ -308,7 +308,8 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
             rid, url = save(room.id, image, len(room.renders) + 1 + k, view_meta(room, photo, shots[k][1]))
             new.append(Render(id=rid, url=url, source_photo=photo.id, verified=verified))
         walls = ", ".join(p.wall for p, _ in shots)
-        return done(f"Rendered your room from {len(shots)} sides ({walls}).", renders=[*room.renders, *new])
+        sides = "1 side" if len(shots) == 1 else f"{len(shots)} sides"
+        return done(f"Rendered your room from {sides} ({walls}).", renders=[*room.renders, *new])
 
     picked = best_photo(room)
     if picked is None:

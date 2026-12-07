@@ -8,6 +8,8 @@
  * Each render was made from a known camera (the user's wall photo + its 4 corners). Like a projector
  * standing where the phone stood, each photo is thrown back onto the 3D walls, floor and furniture,
  * so turning around inside the room shows the real-looking fabric, wood and light of the renders.
+ * Only the furniture is painted (walls are the user's own photos, the floor takes the photos' colour), and
+ * only from photos the check passed, so a piece drawn a little off its spot never paints a ghost.
  * A surface the photo cannot see (behind a piece of furniture, out of the frame) keeps its 3D look.
  * Only renders that show the current design are used (their saved layout), never an older one.
  * Backend: GET /rooms/{id}/renders/{render_id}/camera, GET /rooms/{id}/renders/{render_id}/image.
@@ -108,6 +110,9 @@ export function useProjectors(room: Room, on: boolean): { projectors: Projector[
   for (const r of room.renders ?? []) {
     const w = wallOf.get(r.source_photo);
     if (w) newest.set(w, r.id);                    // oldest first: the last one wins
+    // only a photo the check passed (every piece in its place): one with a piece off its spot would paint the
+    // 3D piece with what stands beside it in the photo
+    if (w && !r.verified) newest.delete(w);
   }
   const ids = [...newest.values()].slice(0, MAX);
   const key = `${on}|${ids.join(',')}|${(room.items ?? []).map((i) => `${i.product_id}${i.x_cm},${i.y_cm},${i.rotation_deg}`).join('|')}`;
