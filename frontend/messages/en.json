@@ -434,6 +434,12 @@
     "renderUnchecked": "Not every piece could be checked in this photo",
     "noPieces": "No pieces yet. Go back to step 5 to run the design",
     "swapAsk": "Swap the {piece} for another one",
+    "remove": "Remove",
+    "itemBusy": "Changing…",
+    "itemRemoved": "The {piece} was removed",
+    "itemSwapped": "The {piece} was swapped",
+    "itemFailed": "The {piece} could not be changed without breaking a design rule. Try the assistant",
+    "showInPhoto": "Tap a piece to see it in the realistic photo",
     "categories": {
       "bed": "Bed", "wardrobe": "Wardrobe", "nightstand": "Nightstand", "sofa": "Sofa", "table": "Table",
       "rug": "Rug", "lighting": "Lamp", "decor": "Decor", "desk_chair": "Desk chair", "prayer_mat": "Prayer mat",

@@ -2,7 +2,8 @@
 design.py
 
 Owner: Person 4 (Space)
-Purpose: POST /rooms/{id}/intake, POST /rooms/{id}/design (SSE), POST /rooms/{id}/edit, POST /rooms/{id}/edit/confirm.
+Purpose: POST /rooms/{id}/intake, POST /rooms/{id}/design (SSE), POST /rooms/{id}/edit, POST /rooms/{id}/edit/confirm,
+POST /rooms/{id}/items/{index} (Remove / Swap on one piece, added by Shaden).
 Writes (Room state): intake, items, checks
 
 Every route needs a signed-in user and loads the room with store.get_room_for_user (404 for
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterator
+from typing import Literal
 
 from fastapi import APIRouter, Depends
 from fastapi.responses import StreamingResponse
@@ -39,7 +41,8 @@ from backend.schemas.api import ErrorResponse, User
 from backend.schemas.room import Intake, Room
 from backend.tools.budget import PriceMismatchError, budget_report
 from backend.tools.catalog import CatalogError
-from backend.tools.edits import ApplyError, apply_changes
+from backend.tools.edits import ApplyError, apply_changes, propose_request
+from backend.tools.edits import EditRequest as EditRequest_  # the parsed request (this file has its own EditRequest body)
 
 router = APIRouter(prefix="/rooms/{room_id}", tags=["design"])
 log = logging.getLogger(__name__)
@@ -193,6 +196,40 @@ def _with_budget(room: Room) -> Room:
         log.warning("room %s: could not price the edited room: %s", room.id, exc)
         return room
     return update_room(room, "budget", budget=report.to_budget())
+
+
+# ------------------------------------------------------------------------- one piece (screen 6 buttons)
+
+
+class ItemActionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    action: Literal["remove", "another"]
+
+
+class ItemActionResponse(BaseModel):
+    applied: bool
+    reply: str
+    room: Room
+
+
+@router.post("/items/{index}", response_model=ItemActionResponse, responses=_ERRORS)
+def item_action(room_id: str, index: int, body: ItemActionRequest,
+                user: User = Depends(current_user)) -> ItemActionResponse:
+    """Remove or Swap pressed on one piece (screen 6, added by Shaden): the click on that piece is the
+    user's confirmation, so the change is saved right away (like the shopping swap). It acts on exactly
+    that piece (its place in room.items), solved like a chat edit; when the design rules would fail,
+    nothing changes and the reply says why. A change still waiting in the chat is dropped."""
+    room = _room(room_id, user)
+    if not 0 <= index < len(room.items):
+        raise ApiError(422, "invalid_request", f"There is no piece {index} in this room")
+    if gate.pending(room_id):
+        gate.resolve(room_id, accept=False)
+    req = EditRequest_(kind=body.action, category=room.items[index].category, index=index)
+    proposal = propose_request(room, req)
+    if proposal.room is None or not proposal.all_rules_pass:
+        return ItemActionResponse(applied=False, reply=proposal.reply, room=room)
+    saved = store.save_room(_with_budget(proposal.room))
+    return ItemActionResponse(applied=True, reply=proposal.reply, room=saved)
 
 
 @router.post("/edit/confirm", response_model=ConfirmResponse, responses=_ERRORS)

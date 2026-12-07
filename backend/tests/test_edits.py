@@ -132,6 +132,28 @@ def test_remove_keeps_everything_else_in_place(room):
     assert [i.category for i in p.room.items] == [i.category for i in room.items if i.category != "lighting"]
 
 
+def test_remove_acts_on_the_picked_piece_of_two_alike(room):
+    # (Shaden) items 1 and 2 are the same nightstand on both sides of the bed; a request in words
+    # takes the last one, the screen 6 button names the exact one.
+    from backend.tools.edits import EditRequest, propose_request
+
+    left, right = room.items[1], room.items[2]
+    assert left.product_id == right.product_id and left.x_cm != right.x_cm
+    for picked, kept in ((1, right), (2, left)):
+        p = propose_request(room, EditRequest(kind="remove", category="nightstand", index=picked), CATALOG)
+        stands = [i for i in p.room.items if i.category == "nightstand"]
+        assert p.all_rules_pass and len(stands) == 1
+        assert (stands[0].x_cm, stands[0].y_cm) == (kept.x_cm, kept.y_cm)
+
+
+def test_an_index_of_another_category_falls_back_to_the_category(room):
+    from backend.tools.edits import EditRequest, propose_request
+
+    p = propose_request(room, EditRequest(kind="remove", category="lighting", index=0), CATALOG)  # 0 is the bed
+    assert any(i.category == "bed" for i in p.room.items)
+    assert not any(i.category == "lighting" for i in p.room.items)
+
+
 def test_cheaper_swaps_for_a_real_catalog_product(room):
     p = propose_edit(room, "سرير أرخص", CATALOG)
     first = p.changes[0]
@@ -313,6 +335,48 @@ def test_confirm_without_a_proposal_is_an_error(client):
     assert r.status_code == 422 and r.json()["error"]["code"] == "invalid_request"
     r = client.post("/api/rooms/nope/edit", json={"message": "remove the lamp"})
     assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+
+
+def test_item_remove_button_saves_right_away(client):
+    """POST /items/{index} (Shaden): the click on the piece is the confirmation."""
+    from backend.app import store
+
+    before = store.get_room("room_01")
+    kept = before.items[1]                     # the other nightstand stays where it is
+    r = client.post("/api/rooms/room_01/items/2", json={"action": "remove"})
+    body = r.json()
+    assert r.status_code == 200 and body["applied"] is True
+    saved = store.get_room("room_01")
+    stands = [i for i in saved.items if i.category == "nightstand"]
+    assert len(saved.items) == len(before.items) - 1 and saved.checks.all_rules_pass
+    assert [(s.x_cm, s.y_cm) for s in stands] == [(kept.x_cm, kept.y_cm)]
+    assert len(body["room"]["items"]) == len(saved.items)
+
+
+def test_item_swap_button_changes_only_that_piece(client, monkeypatch):
+    from backend.app import store
+    from backend.tools import edits
+
+    monkeypatch.setattr(edits, "load_catalog", lambda *a, **kw: CATALOG)   # small catalog: quick to solve
+
+    before = store.get_room("room_01")
+    r = client.post("/api/rooms/room_01/items/0", json={"action": "another"})
+    assert r.status_code == 200
+    saved = store.get_room("room_01")
+    if r.json()["applied"]:
+        assert saved.items[0].category == "bed" and saved.items[0].product_id != before.items[0].product_id
+        assert [i.product_id for i in saved.items[1:]] == [i.product_id for i in before.items[1:]]
+    else:                                      # no other bed fits: nothing changed, the reply says why
+        assert saved.model_dump() == before.model_dump() and r.json()["reply"]
+
+
+def test_item_button_rejects_a_missing_piece_and_other_actions(client):
+    r = client.post("/api/rooms/room_01/items/99", json={"action": "remove"})
+    assert r.status_code == 422
+    r = client.post("/api/rooms/room_01/items/0", json={"action": "move"})
+    assert r.status_code == 422
+    r = client.post("/api/rooms/nope/items/0", json={"action": "remove"})
+    assert r.status_code == 404
 
 
 def test_products_are_picked_with_shadens_matching(room, monkeypatch):

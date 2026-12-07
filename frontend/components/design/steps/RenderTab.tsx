@@ -59,7 +59,9 @@ function views(room: Room): { wall: Wall; render: Render }[] {
 
 const chip = { background: 'rgba(0,0,0,0.55)', color: '#fff', padding: '4px 10px', borderRadius: 999 } as const;
 
-export default function RenderTab({ st, set, lang, modelsReady = true }: StepProps & { modelsReady?: boolean }) {
+export default function RenderTab({ st, set, lang, modelsReady = true, selected = null, onSelect, onItemAction }:
+  StepProps & { modelsReady?: boolean; selected?: number | null; onSelect?: (index: number | null) => void;
+    onItemAction?: (index: number, action: 'remove' | 'another') => void }) {
   const t = useTranslations('design');
   const room = st.backendRoom!;
   const shots = useMemo(() => views(room), [room]);
@@ -156,7 +158,8 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
       )}
 
       {/* a dot on each piece of the photo we face: its name and a link to the store */}
-      {current && srcs[current.render.id] && <ProductSpots room={room} renderId={current.render.id} />}
+      {current && srcs[current.render.id] && <ProductSpots room={room} renderId={current.render.id}
+        selected={selected} onSelect={onSelect} onItemAction={onItemAction} />}
 
       {/* turning: physical left / right (not start / end), so the arrows point the way the view turns;
           SVG chevrons, since the ‹ › characters are mirrored in RTL */}
