@@ -269,7 +269,7 @@ def _targets(room: Room, plan: RoomPlan) -> dict[str, float | None]:
 def _choose(cands: list, target: float | None, wide: bool) -> str:
     """Among the best-taste tier, the piece priced closest to the target (mid-range when there
     is no budget); for storage, the widest piece within the target first."""
-    top = cands[0].score
+    top = max(c.score for c in cands)   # not cands[0]: the variety nudge may order a close one first
     tier = [c for c in cands if c.score >= top - TASTE_TIER]
     if target is None:
         by_price = sorted(tier, key=lambda c: c.price_sar)

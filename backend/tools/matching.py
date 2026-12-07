@@ -14,15 +14,18 @@ Two layers:
   which the Stylist node sets before running the agent. Sizes and prices in every
   output are copied from the catalog, never from the LLM.
 
-Scoring: `ScoreParts(taste, clip)`. v1 uses taste only (sum of Style DNA weights of the
-product's style tags, capped at 1). When CLIP similarity exists (ml/products/embed_catalog.py),
+Scoring: `ScoreParts(taste, clip)`. Taste is how close the product's style tags are to the
+Style DNA weights (cosine, see `taste_score`). When CLIP similarity exists (ml/products/embed_catalog.py),
 pass it as `clip_scores` and `combine()` mixes both. Then the wood tone (Style DNA materials)
-and the palette warmth (Style DNA warmth, added by Ahmed) each nudge the score. Ties go to the
-cheaper product.
+and the palette warmth (Style DNA warmth, added by Ahmed) each nudge the score.
+Order: score plus a small variety nudge that is fixed for each room (`variety`), so close
+products take turns between rooms instead of the same few winning every design. Ties go to
+the cheaper product.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from contextlib import contextmanager
@@ -203,10 +206,31 @@ class ScoreParts(BaseModel):
 
 
 def taste_score(style_tags: tuple[str, ...] | list[str], dna: StyleDNA | None) -> float:
-    """Sum of the Style DNA weights of the product's tags, capped at 1. No DNA: 0."""
-    if dna is None or not dna.styles:
+    """Cosine between the product's tags (each counts the same) and the Style DNA weights, 0..1.
+    No DNA or no tags: 0.
+
+    Not a plain sum: a sum gave a product with two liked tags the full score for many different
+    tastes, so the same few products won every design. With the cosine a product that has only the
+    user's main style is not beaten just because another has more tags, and a tag the user does not
+    like lowers the score."""
+    if dna is None or not dna.styles or not style_tags:
         return 0.0
-    return round(min(1.0, sum(dna.styles.get(t, 0.0) for t in style_tags)), 4)
+    tags = set(style_tags)
+    norm = sum(w * w for w in dna.styles.values()) ** 0.5
+    if norm == 0:
+        return 0.0
+    return round(min(1.0, sum(dna.styles.get(t, 0.0) for t in tags) / (len(tags) ** 0.5 * norm)), 4)
+
+
+VARIETY = 0.06   # largest variety nudge (scores run 0 to 1); a bit more than READY_BONUS
+
+
+def variety(room_id: str, product_id: str) -> float:
+    """0..VARIETY, fixed for this room and product: products within a few points of each other take
+    turns between rooms, while one room keeps the same order on every run and every swap. Used only
+    to order; the score shown stays the real one."""
+    h = hashlib.sha256(f"{room_id}:{product_id}".encode()).digest()
+    return VARIETY * int.from_bytes(h[:4], "big") / 0xFFFFFFFF
 
 
 # ---------------------------------------------------------------------------
@@ -373,7 +397,7 @@ def match(
         ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
                                 clip_score=parts.clip, tone_score=parts.tone,
                                 palette_score=parts.palette, score=round(min(1.0, parts.combine() + bonus), 4)))
-    ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
+    ranked.sort(key=lambda c: (-(c.score + variety(room.id, c.product_id)), c.price_sar, c.product_id))
 
     if room.style_dna is None or not room.style_dna.styles:
         notes.append("no Style DNA yet: ranked by price only")
