@@ -286,10 +286,6 @@ export default function StepTaste({ st, set, lang }: StepProps) {
           <span className={s.label}>{t('palTitle')}</span>
           {picking ? (
             <>
-              {base != null && (
-                <button type="button" className={s.lightBtn} style={{ alignSelf: 'flex-start' }} disabled={busy} onClick={back}>{t('gameBack')}</button>
-              )}
-
               <div ref={stepRef} aria-busy={agentBusy || savingPal != null}>
                 {colourStep === 0 && (
                   // 1. the box with every colour
@@ -355,15 +351,13 @@ export default function StepTaste({ st, set, lang }: StepProps) {
                             key={p.name + i}
                             type="button"
                             className={s.palette}
+                            aria-label={p.name}
                             aria-pressed={savingPal === i}
                             aria-busy={savingPal === i}
                             disabled={busy}
                             onClick={() => pickPalette(i)}
                           >
                             <span className={s.swatches}>{p.colors.map((c, k) => <span key={c + k} style={{ background: c }} />)}</span>
-                            {/* name and reason come from the agent: data, shown as text */}
-                            <span style={{ fontSize: 14 }}>{p.name}</span>
-                            <span className={s.small}>{p.why}</span>
                           </button>
                         ))}
                       </div>
@@ -371,8 +365,14 @@ export default function StepTaste({ st, set, lang }: StepProps) {
                   )
                 )}
               </div>
-              {replay && savedColours && savingPal == null && (
-                <button type="button" className={s.lightBtn} onClick={() => { restart(); setReplay(false); }}>{t('gameKeep')}</button>
+              {/* Back: one colour step back. Cancel: start over, or keep the saved colours when changing them. */}
+              {(base != null || (replay && savedColours)) && savingPal == null && (
+                <div style={{ display: 'flex', gap: 10 }}>
+                  {base != null && (
+                    <button type="button" className={s.lightBtn} disabled={busy} onClick={back}>{t('gameBack')}</button>
+                  )}
+                  <button type="button" className={s.lightBtn} disabled={busy} onClick={() => { restart(); setReplay(false); }}>{t('gameCancel')}</button>
+                </div>
               )}
             </>
           ) : (

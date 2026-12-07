@@ -248,7 +248,7 @@
     "agentLoading": "Putting together 3 palettes for your colour…",
     "agentLoadingSub": "Just a few seconds.",
     "agentTitle": "3 palettes that suit your colour. Pick one:",
-    "gameKeep": "Keep my saved colours",
+    "gameCancel": "Cancel",
     "styleTitle": "Which style do you like?",
     "styleCards": {
       "modern": "Modern",
