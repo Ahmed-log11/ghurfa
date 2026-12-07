@@ -10,7 +10,7 @@ import { productModelUrl, wallTextureUrl } from '@/lib/api';
 import { useTranslations } from 'next-intl';
 import type { Item, Opening, Room, Wall } from '@/lib/room';
 import { CanvasTexture, FrontSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type Group } from 'three';
-import { PhotoProjection, useProjectors, type Projector } from './PhotoProjection';
+import { PhotoProjection, useProjectors, type Projector, type RenderColours } from './PhotoProjection';
 import { CATEGORY_COLORS } from './state';
 
 // 1 three.js unit = 1 m. Boxes are the catalog W×D×H.
@@ -125,7 +125,11 @@ function onWall(wall: Wall, along: number, W: number, L: number, inset = 0): { x
   }
 }
 
-function WallPlane({ wall, W, L, H, photo }: { wall: Wall; W: number; L: number; H: number; photo?: Texture }) {
+function WallPlane({ wall, W, L, H, photo, tint }: {
+  wall: Wall; W: number; L: number; H: number; photo?: Texture;
+  // walking inside: the realistic photos' own wall colour (sRGB), for a wall without a photo
+  tint?: [number, number, number] | null;
+}) {
   const len = wall === 'north' || wall === 'south' ? W : L;
   const p = onWall(wall, len / 2, W, L);
   return (
@@ -134,7 +138,9 @@ function WallPlane({ wall, W, L, H, photo }: { wall: Wall; W: number; L: number;
       {photo
         // the user's own wall, straightened from their photo: shown as photographed (its own light)
         ? <meshBasicMaterial map={photo} side={FrontSide} toneMapped={false} />
-        : <meshStandardMaterial color={wall === 'north' || wall === 'south' ? '#E9E4D8' : '#E1DBCD'} side={FrontSide} />}
+        : tint
+          ? <meshBasicMaterial color={`rgb(${tint.join(', ')})`} side={FrontSide} toneMapped={false} />
+          : <meshStandardMaterial color={wall === 'north' || wall === 'south' ? '#E9E4D8' : '#E1DBCD'} side={FrontSide} />}
     </mesh>
   );
 }
@@ -164,8 +170,9 @@ function useWallPhotos(room: Room): Partial<Record<Wall, Texture>> {
   return out;
 }
 
-/** A light oak floor: planks 20 x 120 cm, drawn once, repeated over the floor at real size. */
-function oakFloor(W: number, L: number): CanvasTexture {
+/** A light oak floor: planks 20 x 120 cm, drawn once, repeated over the floor at real size.
+ *  base: the realistic photos' own floor colour (sRGB), so the planks match them; else light oak. */
+function oakFloor(W: number, L: number, base?: [number, number, number] | null): CanvasTexture {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 512;                         // 512 px = 1.2 m x 1.2 m
   const g = c.getContext('2d')!;
@@ -174,7 +181,9 @@ function oakFloor(W: number, L: number): CanvasTexture {
     for (let j = -1; j < 2; j++) {
       const y = j * 512 + (i % 3) * 170;
       const tone = 200 + ((i * 37 + j * 53) % 25);
-      g.fillStyle = `rgb(${tone}, ${tone - 38}, ${tone - 82})`;
+      const k = 0.93 + ((i * 37 + j * 53) % 25) / 200;      // each plank a little lighter or darker
+      g.fillStyle = base ? `rgb(${base.map((v) => Math.min(255, Math.round(v * k))).join(', ')})`
+        : `rgb(${tone}, ${tone - 38}, ${tone - 82})`;
       g.fillRect(i * plank, y, plank, 512);
       g.strokeStyle = 'rgba(80, 55, 30, 0.35)';
       g.strokeRect(i * plank + 0.5, y + 0.5, plank - 1, 511);
@@ -295,7 +304,7 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
   const [inside, setInside] = useState(false);
   const photos = useWallPhotos(room);
   // inside: the realistic photos of this design, painted back onto the 3D (PhotoProjection.tsx)
-  const projectors = useProjectors(room, inside);
+  const { projectors, colours } = useProjectors(room, inside);
   const turn = useRef<((step: number) => void) | null>(null);
   const arrow = (side: 'left' | 'right') => ({
     position: 'absolute' as const, [side]: 12, top: '50%', transform: 'translateY(-50%)', zIndex: 2, width: 44, height: 44,
@@ -304,7 +313,7 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
   return (
     <>
       <RoomScene key={inside ? 'in' : 'out'} room={room} kinds={kinds} viewFrom={viewFrom} inside={inside} photos={photos}
-        projectors={projectors} turn={turn} />
+        projectors={projectors} colours={colours} turn={turn} />
       {inside && (
         // turning a quarter left / right (physical sides, not start / end: the view turns that way in RTL too)
         <>
@@ -329,9 +338,9 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
   );
 }
 
-function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, turn }: {
+function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, colours, turn }: {
   room: Room; kinds?: Record<string, string | null>; viewFrom?: Wall | null; inside: boolean;
-  photos: Partial<Record<Wall, Texture>>; projectors: Projector[]; turn: MutableRefObject<((step: number) => void) | null>;
+  photos: Partial<Record<Wall, Texture>>; projectors: Projector[]; colours: RenderColours; turn: MutableRefObject<((step: number) => void) | null>;
 }) {
   const roomGroup = useRef<Group>(null);
   const W = room.room.width_cm * M;
@@ -339,7 +348,7 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, turn }: 
   const H = room.room.height_cm * M;
   const items = (room.items ?? []).filter((it) => it.x_cm != null && it.y_cm != null);
   const far = Math.max(W, L);
-  const floor = useMemo(() => (inside ? oakFloor(W, L) : null), [inside, W, L]);
+  const floor = useMemo(() => (inside ? oakFloor(W, L, colours.floor) : null), [inside, W, L, colours.floor]);
   // inside, the scene is not centred: the room's own corner is the origin, the camera stands in its middle
   const eye: [number, number, number] = [W / 2, EYE, L / 2];
   const camera = inside ? { fov: 75, position: eye, near: 0.05 } : { fov: 35, position: startCamera(viewFrom, far) };
@@ -352,7 +361,10 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, turn }: 
       <group ref={roomGroup} position={inside ? [0, 0, 0] : [-W / 2, 0, -L / 2]}>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[W / 2, 0, L / 2]} receiveShadow>
           <planeGeometry args={[W, L]} />
-          {floor ? <meshStandardMaterial map={floor} roughness={0.7} /> : <meshStandardMaterial color="#D9D2C2" />}
+          {floor && colours.floor
+            // the renders' floor colour as it looks in them (their own light), like the photographed walls
+            ? <meshBasicMaterial map={floor} toneMapped={false} />
+            : floor ? <meshStandardMaterial map={floor} roughness={0.7} /> : <meshStandardMaterial color="#D9D2C2" />}
         </mesh>
         {inside && (
           // the ceiling, seen from below only
@@ -363,7 +375,7 @@ function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, turn }: 
         )}
         {/* Screen 6 3D models (Basma): all four walls, seen only from inside, with the door and windows.
             A wall with its own photo already shows its real door and window, so only plain walls get drawn ones. */}
-        {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} photo={photos[w]} />)}
+        {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} photo={photos[w]} tint={inside ? colours.wall : null} />)}
         {room.openings.filter((o) => !photos[o.wall]).map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
         {/* a wall with its own photo shows its own window as it is (its curtains too, if it has any) */}
         {room.openings.filter((o) => o.kind === 'window' && !photos[o.wall]).map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}

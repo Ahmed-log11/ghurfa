@@ -406,9 +406,10 @@ def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
 
 # A bed from the store often comes as a bare frame and mattress (or a 3D model of one): in the photo it is
 # made, so the room looks lived in. Bedding only: the frame keeps its shape, size and place.
-BED_MADE = ("Every bed is neatly made: a duvet or bedspread over the mattress and pillows at the headboard, "
-            "in colours that suit the bed and the room (this is the only thing you may add). Keep the bed "
-            "frame, its size and its place exactly.")
+# The same bedding in every wall's photo, so the 360 views show one room, not a new bed each time.
+BED_MADE = ("Every bed is neatly made with this exact bedding (the only thing you may add): a soft light grey "
+            "duvet over the mattress, folded back a little at the top, and four pillows against the headboard, "
+            "two white in front of two light grey. Keep the bed frame, its colour, size and place exactly.")
 
 
 def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, int] | None = None,
@@ -455,8 +456,12 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
                      f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm{where}{turn}).{ref_text}")
     if missing:
         names_missing = ", ".join(f"{n} ({boxes[n - 1].item.category})" for n in missing if 0 < n <= len(boxes))
-        lines += ["", f"In the last try these pieces were missing or moved: {names_missing}. "
-                      "Keep them exactly as they are in image 1."]
+        if EXTRA in missing:
+            lines += ["", "In the last try you added furniture that is not in the list (for example a second bed). "
+                          "Do not add any furniture: only the listed pieces, in their places."]
+        if names_missing:
+            lines += ["", f"In the last try these pieces were missing or moved: {names_missing}. "
+                          "Keep them exactly as they are in image 1."]
     return "\n".join(lines)
 
 
@@ -465,8 +470,15 @@ CHECK_PROMPT = (
     "furniture inside those boxes. The list says what each box should hold and which way it faces.\n{listing}\n"
     "For each piece answer: present (it is in image 2), in_box (it stands in its box) and turned (it faces "
     "the way the list says; a bed seen from the side must not face the camera).\n"
-    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true, "turned": true}}, ...]}}'
+    "Also list in extra any big furniture in image 2 that stands in no box (for example a second bed, a "
+    "wardrobe, sofa, table, desk or chair the list does not have). Curtains, lamps on a table, pictures "
+    "and bedding are not extra.\n"
+    'Answer only JSON: {{"items": [{{"n": 1, "present": true, "in_box": true, "turned": true}}, ...], '
+    '"extra": []}}'
 )
+
+# piece number 0 in the check's answer: furniture the image model added that is in no box (a second bed)
+EXTRA = 0
 
 
 # ---------------------------------------------------------------------------
@@ -533,14 +545,17 @@ def gemini_check(guide: Image.Image, render: Image.Image, boxes: list[ItemBox],
 
 
 def parse_check(text: str, n_items: int) -> tuple[bool, list[int]]:
-    """Read the checker's JSON. Anything unreadable counts as a failed check."""
+    """Read the checker's JSON. Anything unreadable counts as a failed check.
+    Furniture the image model added (extra) comes back as piece EXTRA (0), first in the list."""
     try:
         start, end = text.index("{"), text.rindex("}") + 1
+        answer = json.loads(text[start:end])
         found = {int(i["n"]): bool(i.get("present")) and bool(i.get("in_box")) and bool(i.get("turned", True))
-                 for i in json.loads(text[start:end]).get("items", [])}
+                 for i in answer.get("items", [])}
+        extra = bool(answer.get("extra"))
     except (ValueError, KeyError, TypeError, AttributeError):
         return False, list(range(1, n_items + 1))
-    missing = [n for n in range(1, n_items + 1) if not found.get(n, False)]
+    missing = ([EXTRA] if extra else []) + [n for n in range(1, n_items + 1) if not found.get(n, False)]
     return not missing, missing
 
 

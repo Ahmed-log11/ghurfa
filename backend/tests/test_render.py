@@ -136,6 +136,9 @@ def test_prompt_lists_items_with_catalog_sizes(room):
     ('Sure! {"items": [{"n": 1, "present": true, "in_box": false}, {"n": 2, "present": true, "in_box": true}]}', False, [1]),
     ('{"items": [{"n": 1, "present": true, "in_box": true}]}', False, [2]),
     ("I cannot tell.", False, [1, 2]),
+    # a second bed the image model added: piece 0 (rt.EXTRA)
+    ('{"items": [{"n": 1, "present": true, "in_box": true}, {"n": 2, "present": true, "in_box": true}], '
+     '"extra": ["bed"]}', False, [0]),
 ])
 def test_check_answer_is_parsed_safely(text, ok, missing):
     assert rt.parse_check(text, 2) == (ok, missing)
@@ -511,3 +514,21 @@ def test_every_window_gets_two_curtain_panels():
     assert len(panels) == 2                                              # the door gets none
     xs = sorted(round(p[0][0]) for p in panels)
     assert xs == [65, 243] and all(abs(p[0][1] - 8) < 1e-6 for p in panels)   # beside the window, 8 cm off the wall
+
+
+def test_added_furniture_fails_the_check_even_with_small_pieces(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node, "SMALL_BOX", 2.0)          # every box counts as small, an added bed still fails
+    prompts = []
+    out = render(initial_state(room), (lambda pasted, guide, refs, prompt: prompts.append(prompt) or Image.new("RGB", pasted.size),
+                                       lambda guide, img, boxes: (False, [rt.EXTRA])))
+    assert len(prompts) == MAX_RETRIES and "Do not add any furniture" in prompts[1]
+    assert out["room"].renders[-1].verified is False
+    assert "exact preview" in out["events"][0].text                 # the exact 3D drawing is kept instead
+
+
+def test_renders_are_kept_next_to_the_photos(monkeypatch, tmp_path):
+    import backend.nodes.render as node
+    monkeypatch.delenv("GHURFA_RENDERS_DIR", raising=False)
+    monkeypatch.setenv("GHURFA_UPLOADS_DIR", str(tmp_path))
+    assert node.renders_dir() == tmp_path / "_renders"

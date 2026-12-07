@@ -29,6 +29,14 @@ import s from '../flow.module.css';
 const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
 const DRAG_PX = 50;    // a drag this long turns to the next wall
 
+/** The wall photos the renders are made from (the newest of each wall, with its corners): a new or
+ *  changed wall photo needs new renders too, or that wall would have none (or an old one). */
+function photosKey(room: Room): string {
+  const newest = new Map<Wall, string>();
+  for (const p of room.photos) newest.set(p.wall, `${p.id}:${(p.corners ?? []).flat().map(Math.round).join(',')}`);
+  return WALLS.map((w) => `${w}=${newest.get(w) ?? ''}`).join(';');
+}
+
 /** The furniture as placed: changes when an edit adds, removes, swaps or moves a piece. */
 function layoutKey(items: Item[] | undefined): string {
   return (items ?? [])
@@ -77,9 +85,11 @@ export default function RenderTab({ st, set, lang, modelsReady = true }: StepPro
     return () => { ctrl.abort(); made.forEach((u) => URL.revokeObjectURL(u)); };
   }, [room.id, ids, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // the layout the photos show: existing photos are taken as showing the layout of now
-  const key = layoutKey(room.items);
-  const rendered = useRef<string | null>(shots.length ? key : null);
+  // the layout and wall photos the renders show: existing renders are taken as showing the layout of now,
+  // unless a photographed wall has none (a wall photo added after them): then all walls are made again
+  const key = `${layoutKey(room.items)}#${photosKey(room)}`;
+  const complete = shots.length > 0 && [...photoWalls].every((w) => shots.some((v) => v.wall === w));
+  const rendered = useRef<string | null>(complete ? key : null);
 
   const make = async () => {
     if (busy) return;

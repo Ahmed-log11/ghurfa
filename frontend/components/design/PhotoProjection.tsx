@@ -28,6 +28,46 @@ const NEAR_CM = 5;
 const DEPTH_PX = 512;
 
 export type Projector = { tex: Texture; M: Matrix4; eye: Vector3 };
+type RGB = [number, number, number];
+/** The renders' own floor and wall colours (sRGB 0-255), for the parts of the 3D no photo covers. */
+export type RenderColours = { floor: RGB | null; wall: RGB | null };
+
+function median(list: RGB[]): RGB | null {
+  if (list.length < 5) return null;
+  return [0, 1, 2].map((k) => list.map((c) => c[k]).sort((a, b) => a - b)[list.length >> 1]) as RGB;
+}
+
+/** Room points (cm) seen in the render -> their colours. Floor: the middle of the room (furniture stands
+ *  mostly along the walls); walls: a band high up (above most furniture). The median ignores the rest. */
+function sampleColours(img: CanvasImageSource & { width: number; height: number }, c: RenderCamera, W: number, L: number, H: number) {
+  const cv = document.createElement('canvas');
+  cv.width = 160; cv.height = Math.round((160 * img.height) / img.width);
+  const g = cv.getContext('2d', { willReadFrequently: true });
+  if (!g) return { floor: [] as RGB[], wall: [] as RGB[] };
+  g.drawImage(img, 0, 0, cv.width, cv.height);
+  const at = (P: number[]): RGB | null => {
+    const X = [0, 1, 2].map((k) => c.R[k][0] * P[0] + c.R[k][1] * P[1] + c.R[k][2] * P[2] + c.T[k]);
+    if (X[2] < 20) return null;
+    const u = (c.cx + (c.f * X[0]) / X[2]) / c.width;
+    const v = (c.cy + (c.f * X[1]) / X[2]) / c.height;
+    if (u < 0.03 || u > 0.97 || v < 0.03 || v > 0.97) return null;
+    const d = g.getImageData(Math.floor(u * cv.width), Math.floor(v * cv.height), 1, 1).data;
+    return [d[0], d[1], d[2]];
+  };
+  const floor: RGB[] = [];
+  const wall: RGB[] = [];
+  for (let i = 1; i < 8; i++) for (let j = 1; j < 8; j++) {
+    const f = at([W * (0.25 + (0.5 * i) / 8), L * (0.25 + (0.5 * j) / 8), 0]);
+    if (f) floor.push(f);
+  }
+  for (let i = 1; i < 12; i++) for (const z of [H * 0.75, H * 0.85]) {
+    for (const P of [[(W * i) / 12, 0, z], [(W * i) / 12, L, z], [0, (L * i) / 12, z], [W, (L * i) / 12, z]]) {
+      const w = at(P);
+      if (w) wall.push(w);
+    }
+  }
+  return { floor, wall };
+}
 
 /** world (three m: x east, y up, z south) -> (u z, v z, z, 1), u and v from 0 to 1 over the photo, z in cm. */
 function projectorMatrix(c: RenderCamera): { M: Matrix4; eye: Vector3 } {
@@ -60,8 +100,9 @@ function showsLayout(layout: RenderCamera['layout'], items: Item[]): boolean {
 }
 
 /** The newest render of each wall that shows the current design, ready to paint (loaded with the token). */
-export function useProjectors(room: Room, on: boolean): Projector[] {
+export function useProjectors(room: Room, on: boolean): { projectors: Projector[]; colours: RenderColours } {
   const [out, setOut] = useState<Projector[]>([]);
+  const [colours, setColours] = useState<RenderColours>({ floor: null, wall: null });
   const wallOf = new Map(room.photos.map((p) => [p.id, p.wall]));
   const newest = new Map<Wall, string>();
   for (const r of room.renders ?? []) {
@@ -71,7 +112,9 @@ export function useProjectors(room: Room, on: boolean): Projector[] {
   const ids = [...newest.values()].slice(0, MAX);
   const key = `${on}|${ids.join(',')}|${(room.items ?? []).map((i) => `${i.product_id}${i.x_cm},${i.y_cm},${i.rotation_deg}`).join('|')}`;
   useEffect(() => {
-    if (!on || !ids.length) { setOut([]); return; }
+    if (!on || !ids.length) { setOut([]); setColours({ floor: null, wall: null }); return; }
+    const floors: RGB[] = [];
+    const walls: RGB[] = [];
     const ctrl = new AbortController();
     const urls: string[] = [];
     // one after another: a local SQLite database fails on several reads at once
@@ -83,6 +126,9 @@ export function useProjectors(room: Room, on: boolean): Projector[] {
         urls.push(url);
         const tex = await new TextureLoader().loadAsync(url);
         tex.colorSpace = NoColorSpace;          // painted as it is, after the 3D's own light and colour steps
+        const seen = sampleColours(tex.image as HTMLImageElement, cam, room.room.width_cm, room.room.length_cm, room.room.height_cm);
+        floors.push(...seen.floor);
+        walls.push(...seen.wall);
         return { tex, ...projectorMatrix(cam) };
       } catch {
         return null;                            // this wall keeps its 3D look
@@ -96,10 +142,11 @@ export function useProjectors(room: Room, on: boolean): Projector[] {
         if (p) list.push(p);
       }
       setOut(list);
+      setColours({ floor: median(floors), wall: median(walls) });
     })();
     return () => { ctrl.abort(); urls.forEach((u) => URL.revokeObjectURL(u)); };
   }, [room.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
-  return out;
+  return { projectors: out, colours };
 }
 
 // ---------- the shader ----------

@@ -15,7 +15,8 @@ the render (always in the right place, verified=False).
 Keys (environment): FAL_KEY for the image model, GEMINI_API_KEY for the check (free tier).
 With FAL_KEY but no GEMINI_API_KEY there is no check: one try, verified=False.
 
-Files: renders are saved under $GHURFA_RENDERS_DIR (default data/renders), served as
+Files: renders are saved under $GHURFA_RENDERS_DIR (default: $GHURFA_UPLOADS_DIR/_renders, else
+data/renders), served as
 /renders/<room_id>/<render_id>.png.
 """
 
@@ -49,7 +50,13 @@ Checker = Callable[[Image.Image, Image.Image, list], tuple[bool, list[int]]]
 
 
 def renders_dir() -> Path:
-    return Path(os.environ.get("GHURFA_RENDERS_DIR", REPO_ROOT / "data" / "renders"))
+    """$GHURFA_RENDERS_DIR; else next to the photos (on the deploy's volume with them, so a redeploy keeps
+    the renders: docs/DEPLOY.md mounts the volume at $GHURFA_UPLOADS_DIR); else data/renders."""
+    if os.environ.get("GHURFA_RENDERS_DIR"):
+        return Path(os.environ["GHURFA_RENDERS_DIR"])
+    if os.environ.get("GHURFA_UPLOADS_DIR"):
+        return Path(os.environ["GHURFA_UPLOADS_DIR"]) / "_renders"
+    return REPO_ROOT / "data" / "renders"
 
 
 def default_models() -> tuple[Renderer | None, Checker | None]:
@@ -142,7 +149,8 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
                 break
             try:
                 ok, found_missing = checker(guide, candidate, boxes)
-                missing = [n for n in found_missing if n in big]   # small pieces are hard to see: they never fail it
+                # small pieces are hard to see: they never fail it; added furniture (a second bed) always does
+                missing = [n for n in found_missing if n in big or n == rt.EXTRA]
                 passed = ok or (bool(found_missing) and not missing)
             except Exception:       # checker down: keep the render, count it as not verified
                 passed, missing = False, []
