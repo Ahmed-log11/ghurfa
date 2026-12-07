@@ -404,6 +404,15 @@ def test_prompt_says_where_each_piece_is():
     assert "far left of the photo" in text and "all 1 pieces" in text
 
 
+def test_a_bed_comes_out_made_with_a_duvet_and_pillows():
+    from backend.tools.render import BED_MADE, ItemBox, render_prompt
+    from backend.schemas.room import Item
+    bed = Item(product_id="p_0001", category="bed", w_cm=160, d_cm=200, h_cm=100, price_sar=1, x_cm=100, y_cm=100, reason="x")
+    chair = bed.model_copy(update={"category": "seating"})
+    assert BED_MADE in render_prompt([ItemBox(0, bed, (0, 0, 100, 100), 300.0)], {}, size=(1000, 800))
+    assert BED_MADE not in render_prompt([ItemBox(0, chair, (0, 0, 100, 100), 300.0)], {}, size=(1000, 800))
+
+
 def test_a_lamp_on_a_nightstand_is_drawn_at_the_nightstand_height():
     from backend.schemas.room import Item, RoomInfo
     from backend.tools.render import stand_heights

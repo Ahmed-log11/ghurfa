@@ -20,6 +20,8 @@ PATCH /openings screen 2: the user's corrected list of openings. Every opening i
                confirmed, and room_scout never moves a confirmed opening again.
 POST /render   screen 6: runs the render node on the current design and returns the new render.
 GET /renders/{render_id}/image   screen 6: the saved render image, owner only.
+GET /renders/{render_id}/camera  screen 6: the camera the render was taken from and the layout it shows,
+               so the walk-around 3D paints the realistic photo back onto the 3D.
 
 Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped on save.
 """
@@ -27,6 +29,7 @@ Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped
 from __future__ import annotations
 
 import io
+import json
 import math
 from typing import get_args
 
@@ -72,6 +75,21 @@ class CornersUpdate(BaseModel):
 class RenderResponse(BaseModel):
     render: Render | None      # None when nothing could be rendered (see message)
     message: str
+
+
+class RenderCamera(BaseModel):
+    """A pinhole camera (backend/tools/render.py Camera): room point P in cm -> R @ P + T (x right,
+    y down, z forward), pixel u = cx + f * x / z, v = cy + f * y / z, on a photo width x height."""
+    R: list[list[float]]
+    T: list[float]
+    f: float
+    cx: float
+    cy: float
+    width: int
+    height: int
+    # the placed items the render shows: [product_id, x_cm, y_cm, rotation_deg]; None for renders
+    # made before this was saved (taken as showing the current design)
+    layout: list[tuple[str, float, float, float]] | None = None
 
 
 def detector_dep():
@@ -178,6 +196,28 @@ def render_image(room_id: str, render_id: str, user: User = Depends(current_user
     if not path.exists():
         raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
     return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@router.get("/renders/{render_id}/camera", response_model=RenderCamera, responses=_ERRORS)
+def render_camera(room_id: str, render_id: str, user: User = Depends(current_user)) -> RenderCamera:
+    """Where the render's photo was taken from, for the walk-around 3D on screen 6. Saved with the render
+    (render_node.view_meta); older renders get it worked out again from their photo. Owner only."""
+    room = _room(room_id, user)
+    render = next((r for r in room.renders if r.id == render_id), None)
+    if render is None:
+        raise ApiError(404, "room_not_found", f"No render {render_id} in this room")
+    meta_path = render_node.renders_dir() / room.id / f"{render_id}.json"
+    if meta_path.exists():
+        meta = json.loads(meta_path.read_text())
+        return RenderCamera(**meta["camera"], layout=meta.get("layout"))
+    photo = next((p for p in room.photos if p.id == render.source_photo), None)
+    path = scout.photo_path(photo) if photo else None
+    if path is None or not path.exists():
+        raise ApiError(404, "room_not_found", f"No photo for render {render_id}")
+    from backend.tools import render as rt   # here: keeps this route module light
+    with Image.open(path) as img:
+        size = img.size
+    return RenderCamera(**rt.camera_json(rt.camera(photo.wall, room.room, size, photo.corners), size))
 
 
 @router.get("/walls/{wall}/texture", responses={200: {"content": {"image/jpeg": {}}}, **_ERRORS})

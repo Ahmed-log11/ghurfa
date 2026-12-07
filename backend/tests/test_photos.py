@@ -247,3 +247,33 @@ def test_wall_texture_is_the_straightened_wall(client):
 
 def test_wall_without_a_photo_with_corners_is_404(client):
     assert client.get(f"/api/rooms/{ROOM_ID}/walls/west/texture").status_code == 404
+
+
+# --- the walk-around 3D: each render's camera, to paint the realistic photo back onto the 3D ---
+
+def test_render_camera_puts_the_wall_corners_where_they_were_tapped(client, tmp_path, monkeypatch):
+    import numpy as np
+    monkeypatch.setenv("GHURFA_RENDERS_DIR", str(tmp_path / "renders"))
+    upload(client, ["north"], fake_detector(conf=0.9))
+    pid = store.get_room(ROOM_ID).photos[-1].id
+    taps = [[220, 140], [760, 150], [770, 600], [215, 510]]
+    client.patch(f"/api/rooms/{ROOM_ID}/photos/{pid}/corners", json={"corners": taps})
+    app.dependency_overrides[photo_routes.render_models_dep] = lambda: (None, None)   # offline composite
+    made = client.post(f"/api/rooms/{ROOM_ID}/render?all_walls=true")
+    assert made.status_code == 200 and made.json()["render"], made.text
+    room = store.get_room(ROOM_ID)
+    r = client.get(f"/api/rooms/{ROOM_ID}/renders/{room.renders[-1].id}/camera")
+    assert r.status_code == 200, r.text
+    cam = r.json()
+    W, H = room.room.width_cm, room.room.height_cm
+    P = np.array([(0, 0, H), (W, 0, H), (W, 0, 0), (0, 0, 0)], float)    # north wall: TL, TR, BR, BL
+    X = P @ np.array(cam["R"]).T + np.array(cam["T"])
+    u = cam["cx"] + cam["f"] * X[:, 0] / X[:, 2]
+    v = cam["cy"] + cam["f"] * X[:, 1] / X[:, 2]
+    assert np.hypot(u - [t[0] for t in taps], v - [t[1] for t in taps]).max() < 0.03 * cam["width"]
+    placed = [i for i in room.items if i.is_placed]
+    assert [row[0] for row in cam["layout"]] == [i.product_id for i in placed]
+
+
+def test_render_camera_of_an_unknown_render_is_404(client):
+    assert client.get(f"/api/rooms/{ROOM_ID}/renders/r_999/camera").status_code == 404

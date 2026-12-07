@@ -243,6 +243,19 @@ export function wallTextureUrl(id: string, wall: Wall, signal?: AbortSignal): Pr
   return imageUrl(`/rooms/${encodeURIComponent(id)}/walls/${wall}/texture`, signal);
 }
 
+/** Screen 6 walk-around 3D (Basma): the camera a render was taken from (backend Camera: room point P cm ->
+ *  R @ P + T, x right, y down, z forward; pixel u = cx + f x / z, v = cy + f y / z on a width x height photo),
+ *  and the layout it shows ([product_id, x_cm, y_cm, rotation_deg], null = older render). */
+export type RenderCamera = {
+  R: number[][]; T: number[]; f: number; cx: number; cy: number; width: number; height: number;
+  layout: [string, number, number, number][] | null;
+};
+
+/** GET /rooms/{id}/renders/{render_id}/camera */
+export function getRenderCamera(id: string, renderId: string, signal?: AbortSignal): Promise<RenderCamera> {
+  return api<RenderCamera>(`/rooms/${encodeURIComponent(id)}/renders/${encodeURIComponent(renderId)}/camera`, { signal });
+}
+
 /** GET /rooms/{id}/renders/{render_id}/image → an object URL for <img>. Revoke it when done. */
 export function renderImageUrl(id: string, renderId: string, signal?: AbortSignal): Promise<string> {
   return imageUrl(`/rooms/${encodeURIComponent(id)}/renders/${encodeURIComponent(renderId)}/image`, signal);

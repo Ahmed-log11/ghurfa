@@ -1,15 +1,16 @@
 'use client';
 
-import { Canvas } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { ContactShadows, OrbitControls } from '@react-three/drei';
 import { footprints, PLAN_ROOM, PRAYER_SPOT } from './state';
 // Screen 6 (Raghad)
-import { Component, Suspense, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Component, Suspense, useEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
 import { productModelUrl, wallTextureUrl } from '@/lib/api';
 import { useTranslations } from 'next-intl';
 import type { Item, Opening, Room, Wall } from '@/lib/room';
-import { CanvasTexture, FrontSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader } from 'three';
+import { CanvasTexture, FrontSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type Group } from 'three';
+import { PhotoProjection, useProjectors, type Projector } from './PhotoProjection';
 import { CATEGORY_COLORS } from './state';
 
 // 1 three.js unit = 1 m. Boxes are the catalog W×D×H.
@@ -293,9 +294,28 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
   const t = useTranslations('design');
   const [inside, setInside] = useState(false);
   const photos = useWallPhotos(room);
+  // inside: the realistic photos of this design, painted back onto the 3D (PhotoProjection.tsx)
+  const projectors = useProjectors(room, inside);
+  const turn = useRef<((step: number) => void) | null>(null);
+  const arrow = (side: 'left' | 'right') => ({
+    position: 'absolute' as const, [side]: 12, top: '50%', transform: 'translateY(-50%)', zIndex: 2, width: 44, height: 44,
+    border: 0, borderRadius: 999, cursor: 'pointer', display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.55)', color: '#fff',
+  });
   return (
     <>
-      <RoomScene key={inside ? 'in' : 'out'} room={room} kinds={kinds} viewFrom={viewFrom} inside={inside} photos={photos} />
+      <RoomScene key={inside ? 'in' : 'out'} room={room} kinds={kinds} viewFrom={viewFrom} inside={inside} photos={photos}
+        projectors={projectors} turn={turn} />
+      {inside && (
+        // turning a quarter left / right (physical sides, not start / end: the view turns that way in RTL too)
+        <>
+          <button type="button" aria-label={t('renderTurnLeft')} onClick={() => turn.current?.(-1)} style={arrow('left')}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+          <button type="button" aria-label={t('renderTurnRight')} onClick={() => turn.current?.(1)} style={arrow('right')}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          </button>
+        </>
+      )}
       <button type="button" onClick={() => setInside((v) => !v)}
         style={{ position: 'absolute', insetInlineEnd: 12, bottom: 12, zIndex: 2, border: 0, borderRadius: 999, cursor: 'pointer',
           padding: '8px 16px', fontSize: 14, fontWeight: 600, background: '#C9A45C', color: '#23291D' }}>
@@ -309,10 +329,11 @@ function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<stri
   );
 }
 
-function RoomScene({ room, kinds, viewFrom, inside, photos }: {
+function RoomScene({ room, kinds, viewFrom, inside, photos, projectors, turn }: {
   room: Room; kinds?: Record<string, string | null>; viewFrom?: Wall | null; inside: boolean;
-  photos: Partial<Record<Wall, Texture>>;
+  photos: Partial<Record<Wall, Texture>>; projectors: Projector[]; turn: MutableRefObject<((step: number) => void) | null>;
 }) {
+  const roomGroup = useRef<Group>(null);
   const W = room.room.width_cm * M;
   const L = room.room.length_cm * M;
   const H = room.room.height_cm * M;
@@ -328,7 +349,7 @@ function RoomScene({ room, kinds, viewFrom, inside, photos }: {
       <color attach="background" args={['#2C3624']} />
       <hemisphereLight args={['#F4F2EC', '#3E4A32', 0.9]} />
       <directionalLight position={[4, 7, 3]} intensity={1.6} castShadow shadow-mapSize={[1024, 1024]} />
-      <group position={inside ? [0, 0, 0] : [-W / 2, 0, -L / 2]}>
+      <group ref={roomGroup} position={inside ? [0, 0, 0] : [-W / 2, 0, -L / 2]}>
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[W / 2, 0, L / 2]} receiveShadow>
           <planeGeometry args={[W, L]} />
           {floor ? <meshStandardMaterial map={floor} roughness={0.7} /> : <meshStandardMaterial color="#D9D2C2" />}
@@ -344,7 +365,8 @@ function RoomScene({ room, kinds, viewFrom, inside, photos }: {
             A wall with its own photo already shows its real door and window, so only plain walls get drawn ones. */}
         {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} photo={photos[w]} />)}
         {room.openings.filter((o) => !photos[o.wall]).map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
-        {room.openings.filter((o) => o.kind === 'window').map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}
+        {/* a wall with its own photo shows its own window as it is (its curtains too, if it has any) */}
+        {room.openings.filter((o) => o.kind === 'window' && !photos[o.wall]).map((o, i) => <Curtains key={`c-${i}`} o={o} W={W} L={L} H={H} />)}
         {items.map((it, i) => (
           // rotation_deg is clockwise seen from above; three's y rotation is counter-clockwise from above.
           <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, standHeight(it, items), it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>
@@ -359,9 +381,31 @@ function RoomScene({ room, kinds, viewFrom, inside, photos }: {
       <ContactShadows position={inside ? [W / 2, 0.001, L / 2] : [0, 0.001, 0]} scale={far * 2} blur={2.4} far={2.5} opacity={0.35} />
       {inside
         // standing in the middle: dragging turns the head (all the way round, a little up and down)
-        ? <OrbitControls enablePan={false} enableZoom={false} rotateSpeed={-0.35} target={lookAt(viewFrom, W, L)}
+        ? <OrbitControls makeDefault enablePan={false} enableZoom={false} rotateSpeed={-0.35} target={lookAt(viewFrom, W, L)}
             minPolarAngle={Math.PI * 0.3} maxPolarAngle={Math.PI * 0.7} />
         : <OrbitControls enablePan={false} minDistance={far * 0.8} maxDistance={far * 3.5} maxPolarAngle={Math.PI / 2.15} target={[0, 0.6, 0]} />}
+      {inside && <PhotoProjection target={roomGroup} projectors={projectors} />}
+      {inside && <Turner turn={turn} />}
     </Canvas>
   );
+}
+
+/** Inside: the arrows turn the head a quarter round (smoothly), keeping where it stands. */
+function Turner({ turn }: { turn: MutableRefObject<((step: number) => void) | null> }) {
+  const { camera, controls } = useThree();
+  const left = useRef(0);                      // radians still to turn
+  useEffect(() => {
+    turn.current = (step) => { left.current += (-step * Math.PI) / 2; };   // right = clockwise from above
+    return () => { turn.current = null; };
+  }, [turn]);
+  useFrame((_, dt) => {
+    const c = controls as unknown as { target: Vector3; update: () => void } | null;
+    if (!c || Math.abs(left.current) < 1e-4) return;
+    const a = Math.sign(left.current) * Math.min(Math.abs(left.current), dt * 4);
+    left.current -= a;
+    const dir = c.target.clone().sub(camera.position).applyAxisAngle(new Vector3(0, 1, 0), a);
+    c.target.copy(camera.position).add(dir);
+    c.update();
+  });
+  return null;
 }

@@ -120,6 +120,14 @@ class Camera:
         return self.cx + self.f * X[:, 0] / z, self.cy + self.f * X[:, 1] / z, X[:, 2]
 
 
+def camera_json(cam: Camera, size: tuple[int, int]) -> dict:
+    """The camera as plain numbers (for the walk-around 3D on screen 6, which paints the realistic photo
+    back onto the 3D from this camera): R and T as in Camera, the lens f and centre cx, cy in pixels of
+    a photo of `size`."""
+    return {"R": cam.R.tolist(), "T": cam.T.tolist(), "f": float(cam.f), "cx": float(cam.cx),
+            "cy": float(cam.cy), "width": int(size[0]), "height": int(size[1])}
+
+
 def guessed_camera(wall: Wall, room: RoomInfo, size: tuple[int, int]) -> Camera:
     """No corners: the phone at the middle of the opposite wall, eye height, typical lens, level."""
     left, right, inward = _wall_frame(wall, room)
@@ -396,6 +404,13 @@ def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
     return f"{side}, {head}" if item.category == "bed" else side
 
 
+# A bed from the store often comes as a bare frame and mattress (or a 3D model of one): in the photo it is
+# made, so the room looks lived in. Bedding only: the frame keeps its shape, size and place.
+BED_MADE = ("Every bed is neatly made: a duvet or bedspread over the mattress and pillows at the headboard, "
+            "in colours that suit the bed and the room (this is the only thing you may add). Keep the bed "
+            "frame, its size and its place exactly.")
+
+
 def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, int] | None = None,
                   missing: list[int] | None = None, facings: list[str] | None = None,
                   photo_of: list[int | None] | None = None) -> str:
@@ -425,6 +440,7 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "Every window has light linen curtains, floor length, hung from the ceiling on both sides (drawn flat in "
         "image 1): make them real soft fabric with natural folds, keep their place and colour. Exactly two curtain "
         "panels per window and no curtains anywhere else.",
+        *([BED_MADE] if any(b.item.category == "bed" for b in boxes) else []),
         f"The result must show all {len(boxes)} pieces listed below, each one in the same place as in image 1, "
         "even if it is small or partly hidden. Use the same product, not a similar one.",
         "",

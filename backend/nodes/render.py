@@ -21,6 +21,7 @@ Files: renders are saved under $GHURFA_RENDERS_DIR (default data/renders), serve
 
 from __future__ import annotations
 
+import json
 import os
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -80,12 +81,24 @@ def best_photo(room: Room) -> tuple[Photo, Image.Image, list[rt.ItemBox]] | None
     return best
 
 
-def save(room_id: str, image: Image.Image, n: int) -> tuple[str, str]:
+def save(room_id: str, image: Image.Image, n: int, meta: dict | None = None) -> tuple[str, str]:
+    """meta: written next to the image as <rid>.json (see view_meta), not in the Room state."""
     rid = f"r_{n}"
     folder = renders_dir() / room_id
     folder.mkdir(parents=True, exist_ok=True)
     image.save(folder / f"{rid}.png")
+    if meta is not None:
+        (folder / f"{rid}.json").write_text(json.dumps(meta))
     return rid, f"/renders/{room_id}/{rid}.png"
+
+
+def view_meta(room: Room, photo: Photo, img: Image.Image) -> dict:
+    """What the walk-around 3D needs to paint this render back onto the 3D: the camera it was taken
+    from (rt.camera_json) and the layout it shows (product id, x, y, rotation of every placed item), so a
+    render of an older design is never painted onto a new one."""
+    cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
+    layout = [[i.product_id, i.x_cm, i.y_cm, i.rotation_deg or 0] for i in room.items if i.is_placed]
+    return {"camera": rt.camera_json(cam, img.size), "layout": layout}
 
 
 WALL_ORDER = ("north", "east", "south", "west")   # the 360 view turns this way
@@ -193,7 +206,7 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
             made = list(pool.map(lambda pi: _render_photo(room, pi[0], pi[1], renderer, checker), shots))
         new = []
         for k, ((photo, _), (image, verified, _)) in enumerate(zip(shots, made)):
-            rid, url = save(room.id, image, len(room.renders) + 1 + k)
+            rid, url = save(room.id, image, len(room.renders) + 1 + k, view_meta(room, photo, shots[k][1]))
             new.append(Render(id=rid, url=url, source_photo=photo.id, verified=verified))
         walls = ", ".join(p.wall for p, _ in shots)
         return done(f"Rendered your room from {len(shots)} sides ({walls}).", renders=[*room.renders, *new])
@@ -205,6 +218,6 @@ def render(state: GraphState, models: tuple[Renderer | None, Checker | None] | N
     if not boxes:
         return done(f"None of the furniture is visible from the {photo.wall} wall photo.")
     image, verified, text = _render_photo(room, photo, img, renderer, checker)
-    rid, url = save(room.id, image, len(room.renders) + 1)
+    rid, url = save(room.id, image, len(room.renders) + 1, view_meta(room, photo, img))
     new = Render(id=rid, url=url, source_photo=photo.id, verified=verified)
     return done(text, renders=[*room.renders, new])

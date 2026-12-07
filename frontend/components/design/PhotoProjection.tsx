@@ -1,0 +1,241 @@
+'use client';
+
+/**
+ * PhotoProjection.tsx
+ *
+ * Owner: Basma (Person 2, Vision)
+ * Purpose: Screen 6 "walk inside" 3D: the realistic photos (renders) painted back onto the 3D room.
+ * Each render was made from a known camera (the user's wall photo + its 4 corners). Like a projector
+ * standing where the phone stood, each photo is thrown back onto the 3D walls, floor and furniture,
+ * so turning around inside the room shows the real-looking fabric, wood and light of the renders.
+ * A surface the photo cannot see (behind a piece of furniture, out of the frame) keeps its 3D look.
+ * Only renders that show the current design are used (their saved layout), never an older one.
+ * Backend: GET /rooms/{id}/renders/{render_id}/camera, GET /rooms/{id}/renders/{render_id}/image.
+ */
+
+import { useFrame } from '@react-three/fiber';
+import { useEffect, useMemo, useState, type RefObject } from 'react';
+import {
+  Color, DoubleSide, HalfFloatType, Matrix4, Mesh, NoColorSpace, PerspectiveCamera, ShaderMaterial, Texture,
+  TextureLoader, Vector3, WebGLRenderTarget, type Group, type Material,
+} from 'three';
+import { getRenderCamera, renderImageUrl, type RenderCamera } from '@/lib/api';
+import type { Item, Room, Wall } from '@/lib/room';
+
+const MAX = 4;                 // one per wall
+const FAR_CM = 3000;           // depth maps hold distances up to 30 m
+const NEAR_CM = 5;
+const DEPTH_PX = 512;
+
+export type Projector = { tex: Texture; M: Matrix4; eye: Vector3 };
+
+/** world (three m: x east, y up, z south) -> (u z, v z, z, 1), u and v from 0 to 1 over the photo, z in cm. */
+function projectorMatrix(c: RenderCamera): { M: Matrix4; eye: Vector3 } {
+  // room cm (x east, y south, z up) = 100 * (X, Z, Y) of three
+  const A = c.R.map((r) => [100 * r[0], 100 * r[2], 100 * r[1]]);
+  const T = c.T;
+  const row = (k: number, cc: number, d: number) => [0, 1, 2].map((j) => (c.f * A[k][j] + cc * A[2][j]) / d);
+  const r0 = row(0, c.cx, c.width);
+  const r1 = row(1, c.cy, c.height);
+  const M = new Matrix4().set(
+    r0[0], r0[1], r0[2], (c.f * T[0] + c.cx * T[2]) / c.width,
+    r1[0], r1[1], r1[2], (c.f * T[1] + c.cy * T[2]) / c.height,
+    A[2][0], A[2][1], A[2][2], T[2],
+    0, 0, 0, 1,
+  );
+  // the camera stands at -R^T T (room cm) -> three m
+  const p = [0, 1, 2].map((j) => -(c.R[0][j] * T[0] + c.R[1][j] * T[1] + c.R[2][j] * T[2]));
+  return { M, eye: new Vector3(p[0] / 100, p[2] / 100, p[1] / 100) };
+}
+
+/** The render shows this layout (same pieces, same places and turns). An older render without one counts. */
+function showsLayout(layout: RenderCamera['layout'], items: Item[]): boolean {
+  if (!layout) return true;
+  const placed = items.filter((i) => i.x_cm != null && i.y_cm != null);
+  return layout.length === placed.length && layout.every(([pid, x, y, rot], k) => {
+    const it = placed[k];
+    return it.product_id === pid && Math.abs(it.x_cm! - x) < 1 && Math.abs(it.y_cm! - y) < 1
+      && Math.abs((it.rotation_deg ?? 0) - rot) < 1;
+  });
+}
+
+/** The newest render of each wall that shows the current design, ready to paint (loaded with the token). */
+export function useProjectors(room: Room, on: boolean): Projector[] {
+  const [out, setOut] = useState<Projector[]>([]);
+  const wallOf = new Map(room.photos.map((p) => [p.id, p.wall]));
+  const newest = new Map<Wall, string>();
+  for (const r of room.renders ?? []) {
+    const w = wallOf.get(r.source_photo);
+    if (w) newest.set(w, r.id);                    // oldest first: the last one wins
+  }
+  const ids = [...newest.values()].slice(0, MAX);
+  const key = `${on}|${ids.join(',')}|${(room.items ?? []).map((i) => `${i.product_id}${i.x_cm},${i.y_cm},${i.rotation_deg}`).join('|')}`;
+  useEffect(() => {
+    if (!on || !ids.length) { setOut([]); return; }
+    const ctrl = new AbortController();
+    const urls: string[] = [];
+    // one after another: a local SQLite database fails on several reads at once
+    const load = async (rid: string): Promise<Projector | null> => {
+      try {
+        const cam = await getRenderCamera(room.id, rid, ctrl.signal);
+        if (!showsLayout(cam.layout, room.items ?? [])) return null;      // an older design: never painted
+        const url = await renderImageUrl(room.id, rid, ctrl.signal);
+        urls.push(url);
+        const tex = await new TextureLoader().loadAsync(url);
+        tex.colorSpace = NoColorSpace;          // painted as it is, after the 3D's own light and colour steps
+        return { tex, ...projectorMatrix(cam) };
+      } catch {
+        return null;                            // this wall keeps its 3D look
+      }
+    };
+    (async () => {
+      const list: Projector[] = [];
+      for (const rid of ids) {
+        const p = await load(rid);
+        if (ctrl.signal.aborted) return;
+        if (p) list.push(p);
+      }
+      setOut(list);
+    })();
+    return () => { ctrl.abort(); urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, [room.id, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return out;
+}
+
+// ---------- the shader ----------
+// For each projector: where this point lands in its photo, whether the photo sees it (its depth map: nothing
+// nearer in the way), and how squarely (a surface seen edge-on stretches the photo, so it counts less).
+// The photos that see the point are blended by those weights; the rest of the room keeps its 3D look.
+
+const DEPTH_VERT = /* glsl */ `
+uniform mat4 uM;
+varying float vZ;
+void main() {
+  vec4 h = uM * modelMatrix * vec4(position, 1.0);
+  float z = h.z;
+  vZ = z;
+  float n = ${NEAR_CM.toFixed(1)}, f = ${FAR_CM.toFixed(1)};
+  gl_Position = vec4(2.0 * h.x - z, z - 2.0 * h.y, (f + n) / (f - n) * z - 2.0 * f * n / (f - n), z);
+}`;
+const DEPTH_FRAG = /* glsl */ `
+varying float vZ;
+void main() { gl_FragColor = vec4(vZ / ${FAR_CM.toFixed(1)}, 0.0, 0.0, 1.0); }`;
+
+const PARS = /* glsl */ `
+varying vec3 vPjWorld;
+varying vec3 vPjNormal;
+uniform vec4 uPjOn;
+${[0, 1, 2, 3].map((i) => `uniform sampler2D uPjTex${i}; uniform sampler2D uPjDepth${i}; uniform mat4 uPjM${i}; uniform vec3 uPjEye${i};`).join('\n')}
+vec4 pjSample(sampler2D tex, sampler2D dep, mat4 M, vec3 eye) {
+  vec4 h = M * vec4(vPjWorld, 1.0);
+  float z = h.z;
+  if (z < ${NEAR_CM.toFixed(1)}) return vec4(0.0);
+  vec2 uv = vec2(h.x / z, 1.0 - h.y / z);
+  if (uv.x < 0.0 || uv.x > 1.0 || uv.y < 0.0 || uv.y > 1.0) return vec4(0.0);
+  float d = texture2D(dep, uv).r * ${FAR_CM.toFixed(1)};
+  if (z > d + 4.0 + 0.015 * z) return vec4(0.0);
+  float facing = abs(dot(normalize(vPjNormal), normalize(eye - vPjWorld)));
+  float edge = smoothstep(0.0, 0.05, min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y)));
+  float w = pow(facing, 3.0) * edge + 1e-4 * edge;
+  return vec4(texture2D(tex, uv).rgb * w, w);
+}`;
+const APPLY = /* glsl */ `
+{
+  vec4 pj = vec4(0.0);
+  ${[0, 1, 2, 3].map((i) => `if (uPjOn[${i}] > 0.5) pj += pjSample(uPjTex${i}, uPjDepth${i}, uPjM${i}, uPjEye${i});`).join('\n  ')}
+  if (pj.a > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, pj.rgb / pj.a, clamp(pj.a * 6.0, 0.0, 1.0));
+}`;
+
+type Uniforms = Record<string, { value: unknown }>;
+
+function sharedUniforms(): Uniforms {
+  const u: Uniforms = { uPjOn: { value: [0, 0, 0, 0] } };
+  for (let i = 0; i < MAX; i++) {
+    u[`uPjTex${i}`] = { value: null };
+    u[`uPjDepth${i}`] = { value: null };
+    u[`uPjM${i}`] = { value: new Matrix4() };
+    u[`uPjEye${i}`] = { value: new Vector3() };
+  }
+  return u;
+}
+
+/** Adds the photo painting to a material (once); its uniforms are the shared ones, so all update together. */
+function patch(mat: Material, u: Uniforms) {
+  if (mat.userData.pj) return;
+  mat.userData.pj = true;
+  const before = mat.onBeforeCompile;
+  mat.onBeforeCompile = (shader, renderer) => {
+    before?.call(mat, shader, renderer);
+    Object.assign(shader.uniforms, u);
+    shader.vertexShader = shader.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vPjWorld;\nvarying vec3 vPjNormal;')
+      .replace('#include <project_vertex>', `#include <project_vertex>
+  vPjWorld = (modelMatrix * vec4(transformed, 1.0)).xyz;
+  vPjNormal = normalize(mat3(modelMatrix) * normal);`);
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${PARS}`)
+      .replace('#include <colorspace_fragment>', `#include <colorspace_fragment>\n${APPLY}`);
+  };
+  mat.customProgramCacheKey = () => 'pj';
+  mat.needsUpdate = true;
+}
+
+/**
+ * Inside the Canvas: paints the projectors' photos onto every mesh under `target`.
+ * Each projector's depth map is drawn again now and then (models load in later).
+ */
+export function PhotoProjection({ target, projectors }: { target: RefObject<Group | null>; projectors: Projector[] }) {
+  const u = useMemo(sharedUniforms, []);
+  const depth = useMemo(() => new ShaderMaterial({ vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: DoubleSide,
+    uniforms: { uM: { value: new Matrix4() } } }), []);
+  const targets = useMemo(() => Array.from({ length: MAX }, () => new WebGLRenderTarget(DEPTH_PX, DEPTH_PX, { type: HalfFloatType })), []);
+  const dummy = useMemo(() => new PerspectiveCamera(), []);
+  const white = useMemo(() => new Color(1, 1, 1), []);
+  let frame = 0;
+
+  useEffect(() => {
+    const on = [0, 0, 0, 0];
+    projectors.slice(0, MAX).forEach((p, i) => {
+      on[i] = 1;
+      u[`uPjTex${i}`].value = p.tex;
+      u[`uPjDepth${i}`].value = targets[i].texture;
+      (u[`uPjM${i}`].value as Matrix4).copy(p.M);
+      (u[`uPjEye${i}`].value as Vector3).copy(p.eye);
+    });
+    u.uPjOn.value = on;
+  }, [projectors, u, targets]);
+
+  useEffect(() => () => { targets.forEach((t) => t.dispose()); depth.dispose(); }, [targets, depth]);
+
+  useFrame(({ gl, scene }) => {
+    const root = target.current;
+    if (!root || !projectors.length) return;
+    // this paints every mesh, also models that came in since the last frame
+    root.traverse((o) => {
+      const m = o as Mesh;
+      if (!m.isMesh) return;
+      m.frustumCulled = false;                 // the depth pass looks from other places than the camera
+      (Array.isArray(m.material) ? m.material : [m.material]).forEach((mat) => patch(mat, u));
+    });
+    frame++;
+    if (frame > 90 && frame % 30 !== 0) return;      // depth maps: every frame at first, then twice a second
+    const bg = scene.background;
+    const prevTarget = gl.getRenderTarget();
+    const prevClear = gl.getClearColor(new Color());
+    const prevAlpha = gl.getClearAlpha();
+    scene.background = null;
+    scene.overrideMaterial = depth;
+    gl.setClearColor(white, 1);
+    projectors.slice(0, MAX).forEach((p, i) => {
+      (depth.uniforms.uM.value as Matrix4).copy(p.M);
+      gl.setRenderTarget(targets[i]);
+      gl.clear();
+      gl.render(scene, dummy);
+    });
+    scene.overrideMaterial = null;
+    scene.background = bg;
+    gl.setRenderTarget(prevTarget);
+    gl.setClearColor(prevClear, prevAlpha);
+  });
+  return null;
+}
