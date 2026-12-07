@@ -28,7 +28,8 @@ from .design_rules import (AGAINST_WALL_MAX_GAP_CM, BED_FOOT_MIN_CM, BED_SIDE_MI
                            BED_SIDE_SKIP_HEAD_CM, BODY_CM, COFFEE_TABLE_GAP_CM, COFFEE_TABLE_REACH_CM,
                            DESK_MIN_W_CM, DOUBLE_BED_MIN_W_CM, FRONT_CLEARANCE_CM, GRID_CM,
                            BED_SIDE_ZONE_CM, HEADBOARD_MAX_GAP_CM, LIGHTING_WALL_MAX_GAP_CM, MARGIN_CM, NIGHTSTAND_MAX_GAP_CM, SEAT_MAX_OFF_AXIS_DEG,
-                           SOFA_FRONT_INSET_CM, TALL_FURNITURE_MIN_H_CM, TALL_FURNITURE_MIN_W_CM, TV_DOOR_GAP_CM,
+                           SOFA_FRONT_INSET_CM, SURFACE_CATS, TABLETOP_CATS, TABLETOP_MAX_H_CM,
+                           TALL_FURNITURE_MIN_H_CM, TALL_FURNITURE_MIN_W_CM, TV_DOOR_GAP_CM,
                            TV_MAX_DIAG_RATIO, TV_MAX_OFF_AXIS_DEG, TV_MIN_DIAG_RATIO, TV_WINDOW_GAP_CM,
                            WINDOW_SILL_CM, WINDOW_ZONE_DEPTH_CM)
 
@@ -136,6 +137,30 @@ def layout_from_room(room: dict) -> list[Optional[Pose]]:
     return out
 
 
+def is_tabletop(spec: Spec) -> bool:
+    """A table lamp or a small decor piece: it can stand on a nightstand, desk or table."""
+    return spec.cat in TABLETOP_CATS and spec.h <= TABLETOP_MAX_H_CM
+
+
+def surfaces_in_use(ctx: Ctx, layout, rects=None) -> dict[int, int]:
+    """{tabletop item: the surface it stands on}. A tabletop piece stands on a surface when its centre is
+    over that surface and its footprint fits on it. Found from the positions only, so the Room needs no height."""
+    rects = rects or [ctx.rect(i, p) if p is not None else None for i, p in enumerate(layout)]
+    hosts = [j for j, s in enumerate(ctx.items) if s.cat in SURFACE_CATS and rects[j] is not None]
+    out = {}
+    for i, s in enumerate(ctx.items):
+        if rects[i] is None or not is_tabletop(s):
+            continue
+        x, y = layout[i][0], layout[i][1]
+        for j in hosts:
+            r = rects[j]
+            if r[0] - EPS <= x <= r[2] + EPS and r[1] - EPS <= y <= r[3] + EPS \
+                    and min(s.w, s.d) <= min(r[2] - r[0], r[3] - r[1]) + EPS:
+                out[i] = j
+                break
+    return out
+
+
 class Geo:
     """Layout geometry computed once and shared by all rules.
 
@@ -148,7 +173,10 @@ class Geo:
         self.layout = list(layout)
         self.partial = partial
         self.rects = [ctx.rect(i, p) if p is not None else None for i, p in enumerate(self.layout)]
-        self.solid = [i for i, r in enumerate(self.rects) if r is not None and not ctx.items[i].flat]
+        # tabletop pieces standing on a surface (a lamp on a nightstand): off the floor, so no floor rule sees them
+        self.on_top = surfaces_in_use(ctx, self.layout, self.rects)
+        self.solid = [i for i, r in enumerate(self.rects)
+                      if r is not None and not ctx.items[i].flat and i not in self.on_top]
         self._grids: dict = {}
 
     def grid(self, body: float = BODY_CM) -> G.WalkGrid:
@@ -375,7 +403,9 @@ def blocked(g: Geo, zone, ignore=()) -> tuple[float, list[int]]:
 
 
 def _placed_roles(g: Geo, *roles: str) -> list[int]:
-    return [i for i, s in enumerate(g.ctx.items) if role(s) in roles and g.layout[i] is not None]
+    """Placed items of these roles that stand on the floor (a lamp on a nightstand is not on the floor)."""
+    return [i for i, s in enumerate(g.ctx.items)
+            if role(s) in roles and g.layout[i] is not None and i not in g.on_top]
 
 
 def _na(rule_id: str, why: str) -> RuleOutcome:

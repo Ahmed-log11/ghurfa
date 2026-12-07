@@ -29,7 +29,8 @@ def _na(rule_id, why) -> RuleOutcome:
 
 
 def _placed(g: Geo, cats):
-    return [i for i, s in enumerate(g.ctx.items) if s.cat in cats and g.layout[i] is not None]
+    """Placed items of these categories on the floor (a lamp on a nightstand is not on the floor)."""
+    return [i for i, s in enumerate(g.ctx.items) if s.cat in cats and g.layout[i] is not None and i not in g.on_top]
 
 
 def main_path_90(g: Geo) -> RuleOutcome:

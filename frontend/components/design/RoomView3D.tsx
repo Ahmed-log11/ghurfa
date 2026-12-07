@@ -7,19 +7,24 @@ import { footprints, PLAN_ROOM, PRAYER_SPOT } from './state';
 import { Component, Suspense, useMemo, type ReactNode } from 'react';
 import { useGLTF } from '@react-three/drei';
 import { productModelUrl } from '@/lib/api';
-import type { Item, Room } from '@/lib/room';
+import type { Item, Opening, Room, Wall } from '@/lib/room';
+import { FrontSide } from 'three';
 import { CATEGORY_COLORS } from './state';
 
 // 1 three.js unit = 1 m. Boxes are the catalog W×D×H.
 // TODO(Person 2): swap each box for its TRELLIS GLB, scaled to the same W×D×H.
 const M = 0.01;
 
-export default function RoomView3D({ wallHeight, prayer, room }: {
+export default function RoomView3D({ wallHeight, prayer, room, modelKinds, viewFrom }: {
   wallHeight: number; prayer: boolean;
   // Screen 6 (Raghad): a backend room → its real 3D; without it, the sample room below.
   room?: Room | null;
+  // Screen 6 3D models (Basma): product id -> "trellis" | "box", so a box that became a real model reloads
+  modelKinds?: Record<string, string | null>;
+  // Screen 6 3D models (Basma): the wall the realistic photo faces, so the 3D opens from the same side
+  viewFrom?: Wall | null;
 }) {
-  if (room) return <RealRoom3D room={room} />;
+  if (room) return <RealRoom3D room={room} kinds={modelKinds} viewFrom={viewFrom} />;
   const [W, L] = PLAN_ROOM;
   const H = wallHeight * M;
   const cx = (W * M) / 2;
@@ -89,15 +94,102 @@ function Box({ it }: { it: Item }) {
   );
 }
 
-function Model({ it }: { it: Item }) {
+function Model({ it, kind }: { it: Item; kind?: string | null }) {
   // No Draco: the backend's files don't use it, and it would load a decoder from a CDN.
-  const { scene } = useGLTF(productModelUrl(it.product_id), false);
+  // Screen 6 3D models (Basma): ?kind= changes the URL when the box becomes a TRELLIS model, so it loads again
+  const { scene } = useGLTF(`${productModelUrl(it.product_id)}?kind=${kind ?? 'box'}`, false);
   // The same product can be placed twice (two nightstands): each needs its own copy.
   const copy = useMemo(() => scene.clone(true), [scene]);
   return <primitive object={copy} />;
 }
 
-function RealRoom3D({ room }: { room: Room }) {
+// ---------- Screen 6 3D models (Basma): walls, door and windows, and the opening view ----------
+// Each wall is a plane that faces into the room and is drawn from its front side only, so from outside
+// the near walls disappear and the far walls stay, from any angle the user turns to.
+// Opening heights are standard drawing heights (the Room has no heights): door 210 cm, window sill
+// 100 cm (design_rules.WINDOW_SILL_CM) and 120 cm tall, AC unit 30 cm high near the ceiling.
+const DOOR_H = 2.1;
+const SILL = 1.0;
+const WINDOW_H = 1.2;
+const AC_H = 0.3;
+
+/** Where along a wall and how a plane on it is turned (facing into the room). */
+function onWall(wall: Wall, along: number, W: number, L: number, inset = 0): { x: number; z: number; ry: number } {
+  switch (wall) {
+    case 'north': return { x: along, z: inset, ry: 0 };
+    case 'south': return { x: along, z: L - inset, ry: Math.PI };
+    case 'west': return { x: inset, z: along, ry: Math.PI / 2 };
+    case 'east': return { x: W - inset, z: along, ry: -Math.PI / 2 };
+  }
+}
+
+function WallPlane({ wall, W, L, H }: { wall: Wall; W: number; L: number; H: number }) {
+  const len = wall === 'north' || wall === 'south' ? W : L;
+  const p = onWall(wall, len / 2, W, L);
+  return (
+    <mesh position={[p.x, H / 2, p.z]} rotation={[0, p.ry, 0]} receiveShadow>
+      <planeGeometry args={[len, H]} />
+      <meshStandardMaterial color={wall === 'north' || wall === 'south' ? '#E9E4D8' : '#E1DBCD'} side={FrontSide} />
+    </mesh>
+  );
+}
+
+function OpeningPlane({ o, W, L, H }: { o: Opening; W: number; L: number; H: number }) {
+  const w = o.width_cm * M;
+  const p = onWall(o.wall, o.offset_cm * M + w / 2, W, L, 0.01);
+  const [h, y, color] = o.kind === 'door' ? [Math.min(DOOR_H, H), Math.min(DOOR_H, H) / 2, '#B79B7A']
+    : o.kind === 'window' ? [Math.min(WINDOW_H, H - SILL - 0.1), SILL + Math.min(WINDOW_H, H - SILL - 0.1) / 2, '#BFD8E8']
+    : [AC_H, H - 0.25 - AC_H / 2, '#F4F2EC'];
+  return (
+    <group position={[p.x, y, p.z]} rotation={[0, p.ry, 0]}>
+      {/* frame, then the opening itself a little in front of it */}
+      <mesh><planeGeometry args={[w + 0.08, h + 0.08]} /><meshStandardMaterial color="#FFFFFF" side={FrontSide} /></mesh>
+      <mesh position={[0, 0, 0.004]}>
+        <planeGeometry args={[w, h]} />
+        <meshStandardMaterial color={color} side={FrontSide} roughness={o.kind === 'window' ? 0.2 : 0.8}
+          emissive={o.kind === 'window' ? '#BFD8E8' : '#000000'} emissiveIntensity={o.kind === 'window' ? 0.35 : 0} />
+      </mesh>
+    </group>
+  );
+}
+
+// Table lamps and small decor stand on a nightstand, desk or table (the solver puts them there, at its
+// centre): drawn on top of it. Same test as backend/tools/solver/rules.py surfaces_in_use.
+const TABLETOP = new Set(['lighting', 'decor']);
+const TABLETOP_MAX_H = 60;
+const SURFACES = new Set(['nightstand', 'desk', 'tv_unit', 'table']);
+
+/** The item's floor footprint (cm), turned by its rotation. */
+function footprint(it: Item): [number, number] {
+  const quarter = Math.round((it.rotation_deg ?? 0) / 90) % 2 !== 0;
+  return quarter ? [it.d_cm, it.w_cm] : [it.w_cm, it.d_cm];
+}
+
+/** How high (m) an item stands: the height of the surface under it, or 0 on the floor. */
+function standHeight(it: Item, items: Item[]): number {
+  if (!TABLETOP.has(it.category) || it.h_cm > TABLETOP_MAX_H) return 0;
+  const host = items.find((s) => {
+    if (s === it || !SURFACES.has(s.category)) return false;
+    const [fw, fd] = footprint(s);
+    return Math.abs(it.x_cm! - s.x_cm!) <= fw / 2 && Math.abs(it.y_cm! - s.y_cm!) <= fd / 2;
+  });
+  return host ? host.h_cm * M : 0;
+}
+
+/** Camera start: behind the wall opposite the photographed one, raised, looking at it (as in the photo). */
+function startCamera(viewFrom: Wall | null | undefined, far: number): [number, number, number] {
+  const d = far * 1.55;
+  const side = far * 0.35;                 // a little to the side, so two walls show and the room has depth
+  switch (viewFrom) {
+    case 'north': return [side, far * 1.1, d];
+    case 'south': return [-side, far * 1.1, -d];
+    case 'west': return [d, far * 1.1, -side];
+    case 'east': return [-d, far * 1.1, side];
+    default: return [far * 1.5, far * 1.25, far * 1.6];
+  }
+}
+
+function RealRoom3D({ room, kinds, viewFrom }: { room: Room; kinds?: Record<string, string | null>; viewFrom?: Wall | null }) {
   const W = room.room.width_cm * M;
   const L = room.room.length_cm * M;
   const H = room.room.height_cm * M;
@@ -105,7 +197,7 @@ function RealRoom3D({ room }: { room: Room }) {
   const far = Math.max(W, L);
 
   return (
-    <Canvas shadows dpr={[1, 1.75]} camera={{ fov: 35, position: [far * 1.5, far * 1.25, far * 1.6] }} style={{ position: 'absolute', inset: 0 }}>
+    <Canvas shadows dpr={[1, 1.75]} camera={{ fov: 35, position: startCamera(viewFrom, far) }} style={{ position: 'absolute', inset: 0 }}>
       <color attach="background" args={['#2C3624']} />
       <hemisphereLight args={['#F4F2EC', '#3E4A32', 0.9]} />
       <directionalLight position={[4, 7, 3]} intensity={1.6} castShadow shadow-mapSize={[1024, 1024]} />
@@ -114,21 +206,15 @@ function RealRoom3D({ room }: { room: Room }) {
           <planeGeometry args={[W, L]} />
           <meshStandardMaterial color="#D9D2C2" />
         </mesh>
-        {/* north and west walls only, so the room stays open to the camera */}
-        <mesh position={[W / 2, H / 2, -0.04]} receiveShadow>
-          <boxGeometry args={[W, H, 0.08]} />
-          <meshStandardMaterial color="#E9E4D8" />
-        </mesh>
-        <mesh position={[-0.04, H / 2, L / 2]} receiveShadow>
-          <boxGeometry args={[0.08, H, L]} />
-          <meshStandardMaterial color="#E1DBCD" />
-        </mesh>
+        {/* Screen 6 3D models (Basma): all four walls, seen only from inside, with the door and windows */}
+        {(['north', 'east', 'south', 'west'] as const).map((w) => <WallPlane key={w} wall={w} W={W} L={L} H={H} />)}
+        {room.openings.map((o, i) => <OpeningPlane key={`o-${i}`} o={o} W={W} L={L} H={H} />)}
         {items.map((it, i) => (
           // rotation_deg is clockwise seen from above; three's y rotation is counter-clockwise from above.
-          <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, 0, it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>
+          <group key={`${it.product_id}-${i}`} position={[it.x_cm! * M, standHeight(it, items), it.y_cm! * M]} rotation={[0, (-(it.rotation_deg ?? 0) * Math.PI) / 180, 0]}>
             <Fallback fallback={<Box it={it} />}>
               <Suspense fallback={<Box it={it} />}>
-                <Model it={it} />
+                <Model it={it} kind={kinds?.[it.product_id]} />
               </Suspense>
             </Fallback>
           </group>
