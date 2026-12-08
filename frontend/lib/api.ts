@@ -17,7 +17,7 @@ import type { DesignEvent, DoneEvent, StepEvent } from './room';
 // Screen 2 and screen 6 render tab (Basma)
 import type { Opening, Photo, RenderResponse } from './room';
 // Screens 3 and 6 (Raghad)
-import type { ConfirmResponse, EditResponse, IntakeAnswers, IntakeResponse } from './room';
+import type { ConfirmResponse, EditResponse, IntakeAnswers, IntakeResponse, ItemActionResponse } from './room';
 // Screen 7 (Shaden)
 import type { ShoppingList, SwapRequest, SwapResponse } from './room';
 
@@ -412,6 +412,12 @@ export function sendEdit(id: string, message: string): Promise<EditResponse> {
 /** POST /rooms/{id}/edit/confirm: the user's yes (accept) or no to the change waiting. */
 export function confirmEdit(id: string, accept: boolean): Promise<ConfirmResponse> {
   return api<ConfirmResponse>(`/rooms/${encodeURIComponent(id)}/edit/confirm`, { method: 'POST', body: { accept } });
+}
+
+/** POST /rooms/{id}/items/{index} (Shaden): Remove or Swap pressed on one piece. The click is the
+ *  confirmation: saved right away when the design rules pass, else applied=false and the room as it was. */
+export function itemAction(id: string, index: number, action: 'remove' | 'another'): Promise<ItemActionResponse> {
+  return api<ItemActionResponse>(`/rooms/${encodeURIComponent(id)}/items/${index}`, { method: 'POST', body: { action } });
 }
 
 /** GET /products/{id}/model: a .glb at the catalog size (metres, centred, on the floor). No sign-in. */

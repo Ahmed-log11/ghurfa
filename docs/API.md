@@ -316,6 +316,12 @@ saved as `intake.style_lead` = `contemporary`, `classic_gulf` or `minimal` throu
 ```
 Changes are applied only after the user confirms: `POST /rooms/{id}/edit/confirm` with `{"accept": true}`.
 
+Screen 6 buttons on one piece: `POST /rooms/{id}/items/{index}` with `{"action": "remove"}` or `{"action": "another"}`.
+`index` is the piece's place in `items`, so it acts on exactly that piece (two alike nightstands are told apart).
+Pressing the button is the user's confirmation, so the change is saved right away when every design rule passes
+(like `POST /rooms/{id}/shopping/swap`); otherwise nothing changes. A change still waiting in the chat is dropped.
+Response: `{"applied": true, "reply": "Took out the nightstand. Every design rule passes.", "room": { ...Room }}`
+
 `POST /assist` request:
 ```json
 {"room_id": "room_01", "screen": "openings", "message": "I can't find the AC in my photo"}

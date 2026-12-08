@@ -128,6 +128,7 @@ class EditRequest:
     category: str | None = None
     wall: str | None = None
     product_id: str | None = None  # "swap": the exact catalog product the user chose
+    index: int | None = None  # "remove" / "another": the exact piece (place in room.items) the user picked on screen 6
 
 
 def parse_edit(message: str) -> EditRequest | None:
@@ -255,6 +256,15 @@ def _index(room: dict, cat: str, movable_only: bool = False) -> int | None:
     owned = _owned(room) if movable_only else set()
     idx = [i for i, it in enumerate(room["items"]) if it["category"] == cat and i not in owned]
     return idx[-1] if idx else None
+
+
+def _piece(room: dict, req: EditRequest) -> int | None:
+    """The piece a request acts on: the one the user picked (req.index) when it is that category,
+    else the last of the category (a request in words names a category, not a piece)."""
+    i = req.index
+    if i is not None and 0 <= i < len(room["items"]) and room["items"][i]["category"] == req.category:
+        return i
+    return _index(room, req.category)
 
 
 def _item_from(product: dict, reason: str) -> dict:
@@ -395,7 +405,7 @@ def _move(room: Room, d: dict, req: EditRequest) -> Proposal:
 
 
 def _remove(room: Room, d: dict, req: EditRequest) -> Proposal:
-    i = _index(d, req.category)
+    i = _piece(d, req)
     if i is None:
         return Proposal("remove", f"There is no {_name(req.category)} in your room.")
     if i in _owned(d):
@@ -517,7 +527,7 @@ def _another(room: Room, d: dict, req: EditRequest, catalog) -> Proposal:
     current piece, then from the top), within what is left of the budget; the same size class first,
     so a double bed stays double when the catalog has one. Solved like every swap."""
     cat = req.category
-    i = _index(d, cat)
+    i = _piece(d, req)
     if i is None:
         return Proposal("another", f"There is no {_name(cat)} in your room.")
     owned = _owned(d)

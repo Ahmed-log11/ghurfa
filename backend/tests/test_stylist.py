@@ -217,6 +217,15 @@ def test_runner_instead_of_a_room_rug_is_rejected(room, tmp_path):
     assert not check.ok and any("rug too small" in p for p in check.problems), check.problems
 
 
+def test_ceiling_light_is_rejected(room, tmp_path):
+    mock_plus(tmp_path, [row("p_3001", "lighting", 106, 10, 299, "modern_najdi", h=150,
+                             name="Fly Pendant 50 Watt - Clear | Gold")])
+    lamp = next(p["product_id"] for p in GOOD if get_catalog().get(p["product_id"]).category == "lighting")
+    pendant = [p for p in GOOD if p["product_id"] != lamp] + [{"product_id": "p_3001", "reason": "Soft light"}]
+    check = check_selection(room, picks(pendant))
+    assert not check.ok and any("ceiling light" in p for p in check.problems), check.problems
+
+
 def test_majlis_seats_must_cover_the_guests(room):
     r = majlis_room(room, guest_count=6)
     one = [{"product_id": "p_0004", "reason": "Linen comfort"}]
@@ -252,7 +261,8 @@ def test_fallback_stays_within_budget(room, tmp_path):
     assert check.total_sar <= 5000 and "p_3001" in [x.product_id for x in p]
 
 
-T = "modern_najdi;warm_modern;classic_gulf"  # top taste for the sample room, above p_0001
+T = "modern_najdi;warm_modern;classic_gulf"  # top taste for THIRDS below, above p_0001
+THIRDS = StyleDNA(styles={"modern_najdi": 0.34, "warm_modern": 0.33, "classic_gulf": 0.33})
 BEDS = [  # same taste, different prices
     row("p_3001", "bed", 160, 200, 900, T, room_type="bedroom"),
     row("p_3002", "bed", 160, 200, 3900, T, room_type="bedroom"),
@@ -266,6 +276,7 @@ def ids_of(picks_, category):
 
 def test_fallback_uses_the_budget_not_the_cheapest(room, tmp_path):
     mock_plus(tmp_path, BEDS)
+    room = room.model_copy(update={"style_dna": THIRDS})
     p, _ = fallback_picks(with_intake(room, budget_sar=15000))
     assert ids_of(p, "bed") == ["p_3002"]          # closest to the bed's share of the budget
     p, _ = fallback_picks(with_intake(room, budget_sar=3000))
@@ -274,6 +285,7 @@ def test_fallback_uses_the_budget_not_the_cheapest(room, tmp_path):
 
 def test_fallback_without_a_budget_picks_mid_range(room, tmp_path):
     mock_plus(tmp_path, BEDS)
+    room = room.model_copy(update={"style_dna": THIRDS})
     p, _ = fallback_picks(with_intake(room, budget_sar=None))
     assert ids_of(p, "bed") == ["p_3002"]
 

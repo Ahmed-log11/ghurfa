@@ -192,6 +192,8 @@ export type EditResponse = {
 
 /** POST /rooms/{id}/edit/confirm answer: the room after the change (or unchanged on a no). */
 export type ConfirmResponse = { applied: boolean; room: Room };
+/** POST /rooms/{id}/items/{index} (Shaden): reply is the backend's text, in English */
+export type ItemActionResponse = { applied: boolean; reply: string; room: Room };
 
 // ---------- Screen 7 (Shaden): shopping (backend/app/routes/shopping.py, docs/API.md "budget.suggestions") ----------
 
