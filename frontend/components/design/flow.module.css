@@ -8,8 +8,8 @@
 }
 .headStart { display: flex; align-items: baseline; gap: 18px; }
 .headEnd { display: flex; align-items: center; gap: 14px; font-size: 13px; color: var(--muted); }
-.logo { display: flex; align-items: baseline; gap: 8px; text-decoration: none; }
-.logoAr { font-size: 24px; font-weight: 600; color: var(--accent); font-family: var(--font-ar); }
+.logo { display: flex; align-items: center; gap: 10px; text-decoration: none; }
+.logoMark { display: block; height: 38px; width: auto; }
 .logoEn { font-family: var(--font-display); font-size: 21px; }
 .roomName { font-size: 14px; color: var(--muted); text-decoration: none; }
 .roomName:hover { color: var(--text); }

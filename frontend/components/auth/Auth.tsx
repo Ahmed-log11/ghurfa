@@ -135,14 +135,14 @@ export default function Auth() {
       <aside className={s.visual}>
         <img src="/landing/band/cozy-room.webp" alt="" className={s.visualImg} />
         <div className={s.visualShade} />
-        <a href="/" className={s.logo} aria-label="LamH"><span className={s.logoAr}>لمح</span><span className={s.logoEn}>LamH</span></a>
+        <a href="/" className={s.logo} aria-label="LamH"><img src="/brand/lamh-mark.png" alt="" className={s.logoMark} /><span className={s.logoEn}>LamH</span></a>
         <p className={s.quote}>{t('quote')}</p>
         <span className={s.credit}>{t('credit')}</span>
       </aside>
 
       <main className={s.formSide}>
         <div className={s.top}>
-          <a href="/" className={`${s.logo} ${s.logoPhone}`} aria-label="LamH"><span className={s.logoAr}>لمح</span><span className={s.logoEn}>LamH</span></a>
+          <a href="/" className={`${s.logo} ${s.logoPhone}`} aria-label="LamH"><img src="/brand/lamh-mark.png" alt="" className={s.logoMark} /><span className={s.logoEn}>LamH</span></a>
           <button type="button" className={s.lang} onClick={toggle}>{c('langBtn')}</button>
         </div>
 

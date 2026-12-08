@@ -34,6 +34,18 @@ export default function SiteNav({ lang, onLang, onStart, signedIn = false, activ
   const [open, setOpen] = useState(false);
   const [menu, setMenu] = useState(false);
   const fill = useRef<HTMLDivElement>(null);
+  const menuWrap = useRef<HTMLDivElement>(null);
+
+  // The account menu closes on a click outside it or on Escape (and after picking an item, below).
+  useEffect(() => {
+    if (!menu) return;
+    const onDown = (e: PointerEvent) => { if (!menuWrap.current?.contains(e.target as Node)) setMenu(false); };
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') setMenu(false); };
+    document.addEventListener('pointerdown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => { document.removeEventListener('pointerdown', onDown); document.removeEventListener('keydown', onKey); };
+  }, [menu]);
+  const pick = () => setMenu(false);
 
   // Page progress → ruler fill (no re-render, just a style update)
   useEffect(() => {
@@ -74,7 +86,7 @@ export default function SiteNav({ lang, onLang, onStart, signedIn = false, activ
     <header className={signedIn ? `${s.nav} ${s.navSolid}` : s.nav}>
       <div className={s.bar}>
         <a href="/" className={s.logo} aria-label="LamH">
-          <span className={s.logoAr}>لمح</span>
+          <img src="/brand/lamh-mark.png" alt="" className={s.logoMark} />
           <span className={s.logoEn}>LamH</span>
         </a>
 
@@ -104,19 +116,19 @@ export default function SiteNav({ lang, onLang, onStart, signedIn = false, activ
               ) : (
                 <button type="button" className={s.cta} onClick={onStart}>{t('newRoom')}</button>
               )}
-              <div className={s.avatarWrap}>
+              <button type="button" className={s.lang} onClick={onLang}>{t('lang')}</button>
+              <div className={s.avatarWrap} ref={menuWrap}>
                 <button type="button" className={s.avatar} aria-haspopup="menu" aria-expanded={menu} aria-label={t('account')} onClick={() => setMenu(!menu)}>
                   {session.initial}
                 </button>
                 {menu && (
                   <div className={s.dropdown} role="menu">
-                    <a role="menuitem" href={ROUTES.myRooms}>{t('myRooms')}</a>
-                    <a role="menuitem" href={ROUTES.lists}>{t('lists')}</a>
-                    <button role="menuitem" type="button" onClick={onStart}>{t('newRoom')}</button>
-                    <a role="menuitem" href={ROUTES.account}>{t('account')}</a>
-                    <button role="menuitem" type="button" onClick={onLang}>{t('lang')}</button>
+                    <a role="menuitem" href={ROUTES.myRooms} onClick={pick}>{t('myRooms')}</a>
+                    <a role="menuitem" href={ROUTES.lists} onClick={pick}>{t('lists')}</a>
+                    <button role="menuitem" type="button" onClick={() => { pick(); onStart(); }}>{t('newRoom')}</button>
+                    <a role="menuitem" href={ROUTES.account} onClick={pick}>{t('account')}</a>
                     <hr />
-                    <a role="menuitem" href="/" onClick={onSignOut}>{t('signOut')}</a>
+                    <a role="menuitem" href="/" onClick={(e) => { pick(); onSignOut(e); }}>{t('signOut')}</a>
                   </div>
                 )}
               </div>
