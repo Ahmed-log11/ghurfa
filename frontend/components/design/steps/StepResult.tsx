@@ -4,7 +4,7 @@ import dynamic from 'next/dynamic';
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import type { StepProps } from '../DesignFlow';
-import PlanView from '../PlanView';
+import SketchPlan from '../SketchPlan';
 import { CATEGORY_COLORS, ITEMS, itemTotal, money, TOTAL } from '../state';
 import s from '../flow.module.css';
 import { errorText, itemAction } from '@/lib/api';
@@ -99,7 +99,7 @@ export default function StepResult(props: StepProps) {
             : <img src="/landing/rooms/bedroom.webp" alt={t('renderAlt')} className={s.photoImg} />)}
           {view === 2 && (
             <div className={s.centerFill}>
-              <PlanView width={room ? 360 : 330} maxHeight={360} prayer={false} label={views[2]} room={room} />
+              <SketchPlan room={room} label={views[2]} maxWidth={460} maxHeight={370} />
             </div>
           )}
           <span className={s.viewerNote}>{(t.raw('viewNotes') as string[])[view]}</span>
