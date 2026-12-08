@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl';
 import { errorText, getRoom, runDesign } from '@/lib/api';
 import type { StepEvent } from '@/lib/room';
 import type { StepProps } from '../DesignFlow';
-import PlanView from '../PlanView';
+import SketchPlan from '../SketchPlan';
 import s from '../flow.module.css';
 
 const STAGES = 5;
@@ -161,8 +161,8 @@ export default function StepWork({ st, set, lang }: StepProps) {
 
       <div className={`${s.side} ${s.card}`} style={{ alignItems: 'center' }}>
         <span className={s.label} style={{ alignSelf: 'stretch' }}>{t('planLive')}</span>
-        {/* MOCK plan until screen 6 wires the real pieces; they appear once the solver (stage 3) has placed them */}
-        <PlanView width={240} showPieces={st.work >= 3} prayer={st.prayer} />
+        {/* The room's plan, the same layout as step 6; its pieces appear once the solver (stage 3) has placed them */}
+        <SketchPlan room={st.backendRoom} showPieces={st.work >= 3} label={t('planLive')} maxWidth={260} />
         <p className={s.note} style={{ textAlign: 'center' }}>{t('liveNote')}</p>
       </div>
     </div>

@@ -305,6 +305,7 @@
       "noColours": "Your colours show here once you pick them",
       "readHint": "Upload images you like, and the styles and materials we read from them show here"
     },
+    "sketch": {"cm": "cm", "bed": "Bed", "nightstand": "Bedside", "wardrobe": "Wardrobe", "desk": "Desk", "chair": "Chair", "rug": "Rug", "lamp": "Lamp", "sofa": "Sofa", "table": "Table", "tv": "TV unit"},
     "readEmpty": "Pick a palette or upload images you like, and we'll show what we read from your taste here",
     "readLoading": "Loading your saved taste…",
     "readStyles": "Styles",
