@@ -39,6 +39,7 @@ from backend.tools import render as rt
 NODE = "render"
 LABEL = "Render"
 MAX_RETRIES = 2        # two tries: the second is told what the first one missed (each try costs one image call)
+GREY_WALL = 0.25      # a wall photo over a quarter flat grey came back painted as an empty grid square
 SMALL_BOX = 0.004      # a piece covering less than 0.4% of the photo (a small lamp, a vase) does not fail the check
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -235,6 +236,9 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
         except Exception:       # API down, quota, bad answer: try again, then the drawings
             continue
         parts = rt.split_grid(out, n, tile, sizes)
+        # a wall the image model painted flat grey (it took it for an empty square): its exact 3D drawing
+        parts = [pasted[k] if rt.grey_share(part) > GREY_WALL > rt.grey_share(pasted[k]) else part
+                 for k, part in enumerate(parts)]
         passed, added = [True] * n, [False] * n
         missing = [[] for _ in range(n)]
         for k, part in enumerate(parts):

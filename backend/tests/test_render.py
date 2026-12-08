@@ -669,3 +669,11 @@ def test_wardrobe_beside_the_photographer_is_left_out():
     assert rt.against_wall(bed, room) and rt.against_wall(wardrobe, room)
     cam = rt.camera("east", room, (1024, 768), None)
     assert "headboard flat against the wall" in rt.facing(cam, bed, 0.0, room)
+
+
+def test_grey_share_spots_a_wall_painted_as_an_empty_square():
+    grey = Image.new("RGB", (400, 300), rt.GRID_EMPTY)
+    photo = Image.new("RGB", (400, 300), (230, 220, 200))
+    half = photo.copy()
+    half.paste(grey.crop((0, 0, 400, 200)), (0, 100))
+    assert rt.grey_share(grey) > 0.95 and rt.grey_share(photo) == 0 and rt.grey_share(half) > 0.6

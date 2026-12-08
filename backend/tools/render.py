@@ -60,6 +60,9 @@ PHOTOGRAPHER_MARGIN_CM = 20.0
 # photographer steps in front of it, so it is left out (drawn, it was a wood panel over half the photo).
 BESIDE_PHOTOGRAPHER_CM = 100.0
 TALL_CM = 120.0
+# Any piece the phone stands in or right against (part of it behind the lens, or nearer than this) is drawn
+# huge across the photo: the image model took it for an empty grid square and painted the whole wall grey.
+TOO_CLOSE_CM = 60.0
 WALL_TOUCH_CM = 10.0        # a piece's back this close to a wall stands against it
 LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
 CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
@@ -303,13 +306,18 @@ def _at_photographer(cam: Camera, item: Item) -> bool:
 
 
 def beside_photographer(cam: Camera, item: Item, base_cm: float = 0.0) -> bool:
-    """A tall piece (not the bed) with a corner nearer the phone than BESIDE_PHOTOGRAPHER_CM: not in this photo."""
-    if item.category == "bed" or item.h_cm < TALL_CM:
+    """Not in this photo: a piece partly behind the lens or nearer than TOO_CLOSE_CM (any piece but rugs), or a
+    tall one (not the bed) nearer than BESIDE_PHOTOGRAPHER_CM."""
+    if item.h_cm <= FLAT_CM:
         return False
     P = np.array([(x, y, z) for x, y in _corners(item) for z in (base_cm, base_cm + item.h_cm)])
     _, _, depth = cam.project(P)
     seen = depth[depth >= MIN_DEPTH_CM]
-    return seen.size > 0 and float(seen.min()) < BESIDE_PHOTOGRAPHER_CM
+    if seen.size == 0:
+        return False                          # all of it behind the phone: project_items leaves it out anyway
+    if seen.size < depth.size or float(seen.min()) < TOO_CLOSE_CM:
+        return True
+    return item.category != "bed" and item.h_cm >= TALL_CM and float(seen.min()) < BESIDE_PHOTOGRAPHER_CM
 
 
 def left_out(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],
@@ -567,6 +575,12 @@ def make_grid(images: list[Image.Image], tile: tuple[int, int]) -> Image.Image:
     return grid
 
 
+def grey_share(img: Image.Image) -> float:
+    """How much of a photo is the grid's flat empty grey (GRID_EMPTY, give or take 10)."""
+    a = np.asarray(img.convert("RGB").resize((128, 96)), dtype=np.int16)
+    return float((np.abs(a - np.array(GRID_EMPTY)).max(axis=2) <= 10).mean())
+
+
 def split_grid(img: Image.Image, n: int, tile: tuple[int, int], sizes: list[tuple[int, int]]) -> list[Image.Image]:
     """The n photos back out of the image model's grid (which may come back at another size), each at its
     own photo's size again."""
@@ -587,7 +601,9 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
     Per photo of the grid: its pieces, as in render_prompt (sizes: each photo's own size, for "left", "centre")."""
     lines = [
         f"Image 1 is a grid of {len(walls)} photos of ONE real room, each taken from inside the room "
-        "looking at a different wall, separated by white lines. Grey squares are empty: leave them plain grey. "
+        "looking at a different wall, separated by white lines. "
+        + ("Grey squares are empty: leave them plain grey. " if len(walls) < 4 else
+           "All 4 squares are photos: none of them is empty, never paint a square grey. ") +
         "Furniture was put into the photos (rough renders of the products' 3D models, or pasted product photos). "
         "The other images are product photos, as numbered in the lists below: use them ONLY for colour, fabric "
         "and material, never copy their studio camera angle.",
