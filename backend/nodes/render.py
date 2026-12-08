@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable
@@ -99,6 +100,31 @@ def save(room_id: str, image: Image.Image, n: int, meta: dict | None = None) -> 
     return rid, f"/renders/{room_id}/{rid}.png"
 
 
+def renders_show_design(room: Room) -> bool:
+    """Every photographed wall already has a render of the design as it is now (its saved layout matches
+    the placed items): a second request for the same design (the tab opened again while the first was
+    still running) is answered with these, never paid for again."""
+    newest_photo = {p.wall: p.id for p in room.photos}
+    newest_render: dict[str, str] = {}
+    by_photo = {p.id: p.wall for p in room.photos}
+    for r in room.renders:
+        if by_photo.get(r.source_photo):
+            newest_render[by_photo[r.source_photo]] = r.id
+    if not newest_photo or set(newest_render) != set(newest_photo):
+        return False
+    layout = [[i.product_id, i.x_cm, i.y_cm, i.rotation_deg or 0] for i in room.items if i.is_placed]
+    for rid in newest_render.values():
+        path = renders_dir() / room.id / f"{rid}.json"
+        if not path.exists():
+            return False
+        saved = json.loads(path.read_text()).get("layout") or []
+        if len(saved) != len(layout) or any(
+                a[0] != b[0] or abs(a[1] - b[1]) > 0.5 or abs(a[2] - b[2]) > 0.5 or abs(a[3] - b[3]) > 0.5
+                for a, b in zip(saved, layout)):
+            return False
+    return True
+
+
 def view_meta(room: Room, photo: Photo, img: Image.Image) -> dict:
     """What the walk-around 3D needs to paint this render back onto the 3D: the camera it was taken
     from (rt.camera_json) and the layout it shows (product id, x, y, rotation of every placed item), so a
@@ -127,7 +153,8 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
         # the image model turn them (a bed seen from the side came back facing the camera)
         refs, photo_of = [], []
         for b in boxes:
-            ref = None if rt.model_file(b.item.product_id) else rt.product_image(b.item.product_id)
+            # product photos for pieces without a real 3D model (a stand-in box, or a pasted photo)
+            ref = None if rt.piece_kind(b.item.product_id) == "model" else rt.product_image(b.item.product_id)
             if ref is not None:
                 refs.append(ref)
             photo_of.append(len(refs) + 1 if ref is not None else None)
@@ -184,6 +211,10 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
     return result, verified, text
 
 
+# The 360 render waits on the screen: past this, a second try is made only if a wall got added furniture.
+RETRY_BUDGET_S = 90.0
+
+
 def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, checker) -> list[tuple[Image.Image, bool]]:
     """Every wall's realistic photo from ONE image call: the walls' drawings go in a 2 x 2 grid
     (rt.make_grid), so it costs one image instead of one per wall, and the image model sees the whole room
@@ -200,10 +231,10 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
         for b, f in zip(boxes, turns):
             b.facing = f
         numbers = []
-        for b in boxes:                       # product photos only for pieces without a 3D model, each sent once
+        for b in boxes:                       # product photos only for pieces without a real 3D model, each once
             pid = b.item.product_id
             if pid not in ref_of:
-                ref = None if rt.model_file(pid) else rt.product_image(pid)
+                ref = None if rt.piece_kind(pid) == "model" else rt.product_image(pid)
                 if ref is not None:
                     refs.append(ref)
                 ref_of[pid] = len(refs) + 1 if ref is not None else None
@@ -226,6 +257,7 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
     # bed and wardrobe show on every wall. The try with the fewest walls that got added furniture, then the
     # fewest problems, is kept.
     best: tuple[tuple[int, int], list[Image.Image], list[bool], list[bool]] | None = None
+    started = time.monotonic()
     missing: list[list[int]] = [[] for _ in range(n)]
     for _ in range(MAX_RETRIES):
         prompt = rt.grid_prompt(walls, boxes_all, names, sizes, facings, photo_of, missing)
@@ -236,22 +268,28 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
         parts = rt.split_grid(out, n, tile, sizes)
         passed, added = [True] * n, [False] * n
         missing = [[] for _ in range(n)]
-        for k, part in enumerate(parts):
+
+        def check(k: int):
             if checker is None or not boxes_all[k]:
-                passed[k] = checker is not None
-                continue
+                return checker is not None, []
             try:
-                ok, found = checker(guides[k], part, boxes_all[k])
-                missing[k] = [m for m in found if m in bigs[k] or m == rt.EXTRA]
-                passed[k] = ok or (bool(found) and not missing[k])
+                ok, found = checker(guides[k], parts[k], boxes_all[k])
+                gone = [m for m in found if m in bigs[k] or m == rt.EXTRA]
+                return ok or (bool(found) and not gone), gone
             except Exception:   # checker down: keep it, not verified
-                passed[k], missing[k] = False, []
-            added[k] = rt.EXTRA in missing[k]
+                return False, []
+
+        with ThreadPoolExecutor(max_workers=n) as pool:          # the walls are checked side by side
+            for k, (ok_k, gone) in enumerate(pool.map(check, range(n))):
+                passed[k], missing[k] = ok_k, gone
+                added[k] = rt.EXTRA in gone
         score = (sum(added), sum(len(m) for m in missing))
         if best is None or score < best[0]:
             best = (score, parts, passed, added)
         if checker is None or all(passed):
             break
+        if time.monotonic() - started > RETRY_BUDGET_S and not any(added):
+            break               # slow already: a second try only for added furniture (a second bed)
     if best is None:            # no image came back: the exact drawings
         return [(p, False) for p in pasted]
     _, parts, passed, added = best

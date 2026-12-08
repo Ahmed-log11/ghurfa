@@ -203,3 +203,16 @@ def test_the_rug_lies_in_the_middle_of_the_bed_past_its_foot():
     foot = bed["d_cm"] / 2
     reach = dx * along[0] + dy * along[1] + rug_along / 2
     assert reach >= foot - 1                                  # it reaches the foot of the bed (or past it)
+
+
+def test_a_table_lamp_never_goes_on_the_coffee_table():
+    from backend.tools.solver.placement import solve
+    items = [
+        {"category": "sofa", "product_id": "p_0010", "w_cm": 220, "d_cm": 90, "h_cm": 80},
+        {"category": "table", "product_id": "p_0011", "w_cm": 80, "d_cm": 80, "h_cm": 40},
+        {"category": "lighting", "product_id": "p_0012", "w_cm": 30, "d_cm": 30, "h_cm": 55},
+    ]
+    room = {"room": {"type": "majlis", "width_cm": 450, "length_cm": 500, "height_cm": 280},
+            "items": items, "openings": []}
+    sofa, table, lamp = solve(room, seed=0, iters=600, restarts=1)["room"]["items"]
+    assert (lamp["x_cm"], lamp["y_cm"]) != (table["x_cm"], table["y_cm"])

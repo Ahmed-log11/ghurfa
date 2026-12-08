@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
 from backend.tools.catalog import Catalog, Product, get_catalog
 from backend.tools.matching import (
-    TONE_GAP, bed_min_width, catalog_embeddings, current_room, match, rug_too_small, score_set,
+    TONE_GAP, bed_min_width, catalog_embeddings, current_room, is_ceiling_light, match, rug_too_small, score_set,
     taste_score, to_item, tone_check, tone_distance,
 )
 from backend.tools.registry import ToolInputError, tool
@@ -31,6 +31,7 @@ REASON_MAX = 160
 MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 
 LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
+MAJLIS_MORE_SEATS_M2 = (16.0, 25.0)   # a majlis this big aims at 2, then 3 sofas (seating around the room)
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
 STORAGE_WORDS = {"storage", "closet", "clothes", "organised", "organized"}
@@ -88,7 +89,10 @@ def room_plan(room: Room) -> RoomPlan:
         if words & STUDY_WORDS:
             base += [("desk", 1, 1, 1, False), ("desk_chair", 1, 1, 1, False)]
     else:
-        base = [("sofa", 1, 4, 1, True), ("table", 0, 2, 1, False), ("rug", 0, 2, 1, False),
+        # a bigger majlis is lined with more seating (one sofa left the room looking empty)
+        area_m2 = room.room.width_cm * room.room.length_cm / 10_000
+        sofas = 1 + (area_m2 >= MAJLIS_MORE_SEATS_M2[0]) + (area_m2 >= MAJLIS_MORE_SEATS_M2[1])
+        base = [("sofa", 1, 4, sofas, True), ("table", 0, 2, 1, False), ("rug", 0, 2, 1, False),
                 ("lighting", 0, 2, 1, False), ("decor", 0, 3, 1, False)]
     if words & TV_WORDS:
         base.append(("tv_unit", 0, 1, 1, False))
@@ -180,6 +184,8 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: too big for this room")
         if p.category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             problems.append(f"{p.product_id}: rug too small for this room (a runner or mat)")
+        if is_ceiling_light(p):
+            problems.append(f"{p.product_id}: a ceiling light; pick a floor or table lamp")
         if p.category == "bed" and (mw := bed_min_width(room)) and min(p.width_cm, p.depth_cm) < mw:
             problems.append(f"{p.product_id}: bed too narrow for {room.intake.users} (needs {mw:g} cm or more)")
         if p.product_id in plan.owned:
@@ -269,7 +275,7 @@ def _targets(room: Room, plan: RoomPlan) -> dict[str, float | None]:
 def _choose(cands: list, target: float | None, wide: bool) -> str:
     """Among the best-taste tier, the piece priced closest to the target (mid-range when there
     is no budget); for storage, the widest piece within the target first."""
-    top = cands[0].score
+    top = max(c.score for c in cands)   # not cands[0]: the variety nudge may order a close one first
     tier = [c for c in cands if c.score >= top - TASTE_TIER]
     if target is None:
         by_price = sorted(tier, key=lambda c: c.price_sar)

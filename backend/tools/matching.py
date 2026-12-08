@@ -14,15 +14,18 @@ Two layers:
   which the Stylist node sets before running the agent. Sizes and prices in every
   output are copied from the catalog, never from the LLM.
 
-Scoring: `ScoreParts(taste, clip)`. v1 uses taste only (sum of Style DNA weights of the
-product's style tags, capped at 1). When CLIP similarity exists (ml/products/embed_catalog.py),
+Scoring: `ScoreParts(taste, clip)`. Taste is how close the product's style tags are to the
+Style DNA weights (cosine, see `taste_score`). When CLIP similarity exists (ml/products/embed_catalog.py),
 pass it as `clip_scores` and `combine()` mixes both. Then the wood tone (Style DNA materials)
-and the palette warmth (Style DNA warmth, added by Ahmed) each nudge the score. Ties go to the
-cheaper product.
+and the palette warmth (Style DNA warmth, added by Ahmed) each nudge the score.
+Order: score plus a small variety nudge that is fixed for each room (`variety`), so close
+products take turns between rooms instead of the same few winning every design. Ties go to
+the cheaper product.
 """
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections import Counter
 from contextlib import contextmanager
@@ -176,6 +179,26 @@ def bed_min_width(room: Room) -> float | None:
     return max(widths) if widths else None
 
 
+# Ceiling lights hang from the ceiling, but the Solver, the 3D and the render stand every piece on the
+# floor, and their catalog height is the cord: a pendant became a 150 cm grey slab next to the bed.
+# Left out until hanging pieces are supported.
+CEILING_LIGHT_WORDS = ("pendant", "chandelier", "ceiling", "ثريا", "معلق")
+
+
+def is_ceiling_light(p: Product) -> bool:
+    name = p.name.lower()
+    return p.category == "lighting" and any(w in name for w in CEILING_LIGHT_WORDS)
+
+
+# A table lamp belongs on a nightstand (or a desk): outside a bedroom it ended up on the coffee table.
+# Other rooms get floor lamps only. As tall as this or lower counts as a table lamp (as in the solver).
+TABLE_LAMP_MAX_H_CM = 100.0
+
+
+def is_table_lamp(p: Product) -> bool:
+    return p.category == "lighting" and p.height_cm <= TABLE_LAMP_MAX_H_CM
+
+
 def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
     floor = room.room.width_cm * room.room.length_cm
     return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
@@ -203,10 +226,31 @@ class ScoreParts(BaseModel):
 
 
 def taste_score(style_tags: tuple[str, ...] | list[str], dna: StyleDNA | None) -> float:
-    """Sum of the Style DNA weights of the product's tags, capped at 1. No DNA: 0."""
-    if dna is None or not dna.styles:
+    """Cosine between the product's tags (each counts the same) and the Style DNA weights, 0..1.
+    No DNA or no tags: 0.
+
+    Not a plain sum: a sum gave a product with two liked tags the full score for many different
+    tastes, so the same few products won every design. With the cosine a product that has only the
+    user's main style is not beaten just because another has more tags, and a tag the user does not
+    like lowers the score."""
+    if dna is None or not dna.styles or not style_tags:
         return 0.0
-    return round(min(1.0, sum(dna.styles.get(t, 0.0) for t in style_tags)), 4)
+    tags = set(style_tags)
+    norm = sum(w * w for w in dna.styles.values()) ** 0.5
+    if norm == 0:
+        return 0.0
+    return round(min(1.0, sum(dna.styles.get(t, 0.0) for t in tags) / (len(tags) ** 0.5 * norm)), 4)
+
+
+VARIETY = 0.06   # largest variety nudge (scores run 0 to 1); a bit more than READY_BONUS
+
+
+def variety(room_id: str, product_id: str) -> float:
+    """0..VARIETY, fixed for this room and product: products within a few points of each other take
+    turns between rooms, while one room keeps the same order on every run and every swap. Used only
+    to order; the score shown stays the real one."""
+    h = hashlib.sha256(f"{room_id}:{product_id}".encode()).digest()
+    return VARIETY * int.from_bytes(h[:4], "big") / 0xFFFFFFFF
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +367,12 @@ def match(
     if category == "rug":
         notes.append(f"rugs shorter than {RUG_MIN_SIDE_CM} cm on a side or under "
                      f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor are left out (counted as fits)")
+    if category == "lighting":
+        notes.append("ceiling lights (pendants, chandeliers) are left out: only floor and table lamps "
+                     "(counted as fits)")
+        if room.room.type != "bedroom":
+            notes.append(f"table lamps (up to {TABLE_LAMP_MAX_H_CM:g} cm) are for bedrooms: only floor lamps "
+                         "here (counted as fits)")
 
     excluded = set(exclude_ids)
     kept: list[Product] = []
@@ -332,6 +382,10 @@ def match(
         elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
         elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+            dropped["fits"] += 1
+        elif is_ceiling_light(p):
+            dropped["fits"] += 1
+        elif room.room.type != "bedroom" and is_table_lamp(p):    # table lamps: bedrooms only
             dropped["fits"] += 1
         elif min_bed and min(p.width_cm, p.depth_cm) < min_bed:  # some rows store length as width
             dropped["fits"] += 1
@@ -373,7 +427,7 @@ def match(
         ranked.append(Candidate(**ProductInfo.of(p).model_dump(), taste_score=parts.taste,
                                 clip_score=parts.clip, tone_score=parts.tone,
                                 palette_score=parts.palette, score=round(min(1.0, parts.combine() + bonus), 4)))
-    ranked.sort(key=lambda c: (-c.score, c.price_sar, c.product_id))
+    ranked.sort(key=lambda c: (-(c.score + variety(room.id, c.product_id)), c.price_sar, c.product_id))
 
     if room.style_dna is None or not room.style_dna.styles:
         notes.append("no Style DNA yet: ranked by price only")

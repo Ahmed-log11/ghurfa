@@ -454,7 +454,7 @@ def test_facing_says_where_a_bed_headboard_is():
 
 def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
     import backend.nodes.render as node
-    monkeypatch.setattr(node.rt, "model_file", lambda pid: "x.glb")
+    monkeypatch.setattr(node.rt, "piece_kind", lambda pid: "model")
     monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)   # no real model to draw here
     sent = []
 
@@ -464,7 +464,23 @@ def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
 
     render(initial_state(room), (renderer, None))
     refs, prompt = sent[0]
-    assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt
+    assert refs == [] and "Drawn from its real 3D model" in prompt and "never copy it" in prompt
+
+
+def test_a_stand_in_box_is_drawn_as_the_real_product(room, monkeypatch):
+    import backend.nodes.render as node
+    monkeypatch.setattr(node.rt, "piece_kind", lambda pid: "box")       # no real 3D model yet
+    monkeypatch.setattr(node.rt, "product_image", lambda pid: Image.new("RGB", (50, 50)))
+    monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)
+    sent = []
+
+    def renderer(photo, guide, refs, prompt):
+        sent.append((refs, prompt))
+        return Image.new("RGB", photo.size, (10, 10, 10))
+
+    render(initial_state(room), (renderer, None))
+    refs, prompt = sent[0]
+    assert refs and "only a plain stand-in box" in prompt and "product photo (image 2)" in prompt
 
 
 def test_when_the_image_model_keeps_adding_furniture_the_exact_preview_is_shown(room):

@@ -722,9 +722,13 @@ def rug_under_beds(ctx: Ctx, poses: list, fixed: dict) -> list:
     return poses
 
 
+# A table lamp stands on a nightstand or a desk (where you read); decor may also go on a table or TV unit.
+LAMP_SURFACES = ("nightstand", "desk")
+
+
 def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
     """Puts each table lamp / small decor piece on top of a surface: a nightstand first, then a desk,
-    TV unit or table, one piece per surface, in the middle of it and turned like it. Pieces the user
+    TV unit or table (a lamp: a nightstand or desk only), one piece per surface, in the middle of it and turned like it. Pieces the user
     pinned stay where they are; a piece with no free surface stays on the floor where the search put it."""
     poses = list(poses)
     hosts = sorted((j for j, s in enumerate(ctx.items) if s.cat in SURFACE_CATS and poses[j] is not None),
@@ -738,6 +742,8 @@ def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
             host = ctx.items[j]
             if j in used or max(s.w, s.d) > max(host.w, host.d) or min(s.w, s.d) > min(host.w, host.d):
                 continue
+            if s.cat == "lighting" and host.cat not in LAMP_SURFACES:
+                continue                     # a lamp on a nightstand or desk, never on the coffee table
             hx, hy, hrot = poses[j]
             poses[i] = (hx, hy, hrot)
             used.add(j)

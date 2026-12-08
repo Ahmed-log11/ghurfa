@@ -470,7 +470,7 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         where = f", {_where(b.box, size)} of the photo" if size else ""
         turn = f", {facings[n - 1]}" if facings and facings[n - 1] else ""
         ref = (n + 1) if photo_of is None else photo_of[n - 1]
-        ref_text = f" Product photo: image {ref}." if ref else " Already drawn from its 3D model in image 1."
+        ref_text = piece_text(b.item.product_id, b.item.category, ref)
         lines.append(f"{n}. {b.item.category}: {name} "
                      f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm{where}{turn}).{ref_text}")
     if missing:
@@ -488,7 +488,8 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
 # from the store photo): the image model must keep them, or the photo no longer shows the 3D's furniture.
 KEEP_LOOK = ("Each piece in image 1 is the real product the user chose: keep its exact colours, wood tone, "
              "fabric, pattern, handles and shape as they are in image 1, and only make it look photographed "
-             "(a brown wooden bed stays brown wood, a grey wardrobe stays grey). Never repaint or restyle a piece.")
+             "(a brown wooden bed stays brown wood, a grey wardrobe stays grey). Never repaint or restyle a piece. "
+             "Only a plain stand-in box (said so in the list) is replaced by the real product it stands for.")
 
 
 # ---------------------------------------------------------------------------
@@ -574,7 +575,7 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
             name = names.get(b.item.product_id, b.item.category)
             turn = f", {facings[k][n - 1]}" if facings[k][n - 1] else ""
             ref = photo_of[k][n - 1]
-            ref_text = f" Product photo: image {ref}." if ref else " Already drawn from its 3D model."
+            ref_text = piece_text(b.item.product_id, b.item.category, ref)
             lines.append(f"{k + 1}.{n} {b.item.category}: {name} ({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x "
                          f"{b.item.h_cm:.0f} cm, {_where(b.box, sizes[k])} of the photo{turn}).{ref_text}")
         gone = (missing or [[]] * len(walls))[k]
@@ -707,6 +708,29 @@ def _cutout(img: Image.Image, white: int = 235) -> Image.Image:
     rgba.putalpha(ImageChops.invert(all_white))
     bbox = rgba.getbbox()
     return rgba.crop(bbox) if bbox else rgba
+
+
+def piece_kind(product_id: str) -> str:
+    """How the piece is drawn into the photo: "model" (its real TRELLIS 3D model), "box" (a plain stand-in box
+    at its size: no 3D model yet) or "photo" (its product photo pasted in)."""
+    from ml.vision import product_to_3d as p3d
+    kind = p3d.model_kind(product_id)
+    if kind == "trellis":
+        return "model"
+    return "box" if kind == "box" or model_file(product_id) is not None else "photo"
+
+
+def piece_text(product_id: str, category: str, ref: int | None) -> str:
+    """The end of a piece's line in the prompt: where its look comes from. A stand-in box must become the
+    real product (left as it is, it came back as a grey box, or a new made-up piece in every try)."""
+    kind = piece_kind(product_id)
+    if kind == "box":
+        look = f"as in its product photo (image {ref})" if ref else f"a real {category} that fits its name"
+        return (f" In image 1 it is only a plain stand-in box: draw the real {category} there, filling the box "
+                f"exactly, {look}.")
+    if kind == "photo":
+        return f" Product photo: image {ref}." if ref else ""
+    return " Drawn from its real 3D model in image 1."
 
 
 def model_file(product_id: str) -> Path | None:

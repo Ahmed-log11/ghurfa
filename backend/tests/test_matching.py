@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from backend.schemas.room import Room
+from backend.schemas.room import Room, StyleDNA
 from backend.tools import catalog as catalog_mod
 from backend.tools import matching
 from backend.tools.catalog import (
@@ -233,6 +233,18 @@ def test_rug_must_suit_the_room(room, tmp_path, w, d, kept):
     assert any("rugs shorter than 140 cm" in n for n in res.notes)
 
 
+def test_ceiling_lights_are_left_out(room, tmp_path):
+    # a pendant's catalog height is its cord: stood on the floor it became a grey slab by the bed
+    write_catalog(tmp_path, [
+        row("p_3001", "lighting", 106, 10, 299, h=150, name="Fly Pendant 50 Watt - Clear | Gold"),
+        row("p_3002", "lighting", 100, 33, 899, h=130, name="Aljanoub 3-Light Glass Chandelier"),
+        row("p_3003", "lighting", 46, 46, 499, h=165, name="Miro Oliva Glass Floor Lamp"),
+    ])
+    res = match(room, "lighting")
+    assert ids(res) == ["p_3003"] and res.dropped.fits == 2
+    assert any("ceiling lights" in n for n in res.notes)
+
+
 def test_rug_share_grows_with_the_room(room, tmp_path):
     """160x230 (3.7 m²) suits a 16 m² bedroom but not a 48 m² majlis (under 10%)."""
     write_catalog(tmp_path, [row("p_0001", "rug", 160, 230, 299, h=1)])
@@ -288,19 +300,56 @@ def test_rank_by_taste_then_price(room, tmp_path):
         row("p_3004", "table", 90, 60, 900, style_tags="modern_najdi;warm_modern"),
     ])
     res = match(room, "table")
-    assert ids(res) == ["p_3004", "p_3002", "p_3001", "p_3003"]
-    assert [c.taste_score for c in res.candidates] == [0.84, 0.52, 0.52, 0.0]
+    # p_3001 and p_3002 score the same: the room's variety nudge, not the price, orders them
+    assert ids(res)[0] == "p_3004" and ids(res)[-1] == "p_3003"
+    assert set(ids(res)[1:3]) == {"p_3001", "p_3002"}
+    assert [c.taste_score for c in res.candidates] == [0.941, 0.8238, 0.8238, 0.0]
 
 
-def test_taste_score_is_capped_and_clip_is_a_second_score(room):
-    assert taste_score(("modern_najdi", "warm_modern", "classic_gulf"), room.style_dna) == 1.0
+def test_taste_score_is_a_cosine_and_clip_is_a_second_score(room):
+    # |DNA| = 0.6312: three liked tags are less close than the two biggest alone
+    assert taste_score(("modern_najdi", "warm_modern", "classic_gulf"), room.style_dna) == 0.9147
     assert taste_score(("modern_najdi",), None) == 0.0
+    assert taste_score((), room.style_dna) == 0.0
     parts = matching.ScoreParts(taste=0.4, clip=0.8)
     assert parts.combine() == pytest.approx(0.6)
     assert matching.ScoreParts(taste=0.4).combine() == 0.4
     # CLIP scores can reorder candidates once they exist.
     res = match(room, "lighting", clip_scores={"p_0007": 1.0})
     assert res.candidates[0].clip_score == 1.0
+
+
+def test_one_style_taste_prefers_its_own_style_over_more_tags():
+    # The old sum gave the two-tag product 1.0 for both tastes, so both got the same products.
+    gulf = StyleDNA(styles={"classic_gulf": 0.8, "warm_modern": 0.2})
+    mixed = StyleDNA(styles={"classic_gulf": 0.5, "warm_modern": 0.5})
+    assert taste_score(("classic_gulf",), gulf) > taste_score(("classic_gulf", "warm_modern"), gulf)
+    assert taste_score(("classic_gulf", "warm_modern"), mixed) > taste_score(("classic_gulf",), mixed)
+    # a tag the user does not like lowers the score
+    assert taste_score(("classic_gulf", "minimal"), gulf) < taste_score(("classic_gulf",), gulf)
+
+
+def test_variety_is_fixed_per_room_and_differs_between_rooms():
+    assert matching.variety("room_a", "p_0001") == matching.variety("room_a", "p_0001")
+    assert all(0 <= matching.variety(f"room_{i}", "p_0001") <= matching.VARIETY for i in range(50))
+    # close products take turns: across rooms, each of two equal products comes first sometimes
+    firsts = {min(("p_0001", "p_0002"), key=lambda p: -matching.variety(f"room_{i}", p)) for i in range(50)}
+    assert firsts == {"p_0001", "p_0002"}
+
+
+def test_variety_reorders_close_products_but_not_far_ones(room, tmp_path):
+    write_catalog(tmp_path, [
+        row("p_3001", "table", 90, 60, 500, style_tags="modern_najdi"),
+        row("p_3002", "table", 90, 60, 500, style_tags="modern_najdi"),
+        row("p_3003", "table", 90, 60, 500, style_tags="japandi"),
+    ])
+    firsts = set()
+    for i in range(30):
+        res = match(room.model_copy(update={"id": f"room_{i}"}), "table")
+        assert ids(res)[-1] == "p_3003"            # 0.82 apart: never moved up by the nudge
+        assert res.candidates[0].score == 0.8238   # the shown score stays the real one
+        firsts.add(ids(res)[0])
+    assert firsts == {"p_3001", "p_3002"}
 
 
 def test_limit(room, tmp_path):
@@ -668,3 +717,18 @@ def test_after_the_3d_limit_only_ready_products(room, monkeypatch, tmp_path):
     monkeypatch.setenv("GHURFA_TRELLIS_LIMIT", "100")
     monkeypatch.setattr(p3d, "modelled_ids", lambda: {"p_0099"})
     assert ids(match(room, "nightstand", limit=50)) == ["p_0099"]
+
+
+def test_table_lamps_are_for_bedrooms_only(room):
+    from backend.tools.matching import is_table_lamp
+    majlis = room.model_copy(update={"room": room.room.model_copy(update={"type": "majlis"})})
+    for c in match(majlis, "lighting").candidates:
+        assert not is_table_lamp(get_catalog().get(c.product_id))
+
+
+def test_a_big_majlis_aims_at_more_seating(room):
+    from backend.tools.selection import room_plan
+    def sofas(w, l):
+        r = room.model_copy(update={"room": room.room.model_copy(update={"type": "majlis", "width_cm": w, "length_cm": l})})
+        return next(n.target_qty for n in room_plan(r).needs if n.category == "sofa")
+    assert (sofas(350, 400), sofas(450, 400), sofas(600, 500)) == (1, 2, 3)
