@@ -190,15 +190,6 @@ def is_ceiling_light(p: Product) -> bool:
     return p.category == "lighting" and any(w in name for w in CEILING_LIGHT_WORDS)
 
 
-# A table lamp belongs on a nightstand (or a desk): outside a bedroom it ended up on the coffee table.
-# Other rooms get floor lamps only. As tall as this or lower counts as a table lamp (as in the solver).
-TABLE_LAMP_MAX_H_CM = 100.0
-
-
-def is_table_lamp(p: Product) -> bool:
-    return p.category == "lighting" and p.height_cm <= TABLE_LAMP_MAX_H_CM
-
-
 def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
     floor = room.room.width_cm * room.room.length_cm
     return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
@@ -370,9 +361,6 @@ def match(
     if category == "lighting":
         notes.append("ceiling lights (pendants, chandeliers) are left out: only floor and table lamps "
                      "(counted as fits)")
-        if room.room.type != "bedroom":
-            notes.append(f"table lamps (up to {TABLE_LAMP_MAX_H_CM:g} cm) are for bedrooms: only floor lamps "
-                         "here (counted as fits)")
 
     excluded = set(exclude_ids)
     kept: list[Product] = []
@@ -384,8 +372,6 @@ def match(
         elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
         elif is_ceiling_light(p):
-            dropped["fits"] += 1
-        elif room.room.type != "bedroom" and is_table_lamp(p):    # table lamps: bedrooms only
             dropped["fits"] += 1
         elif min_bed and min(p.width_cm, p.depth_cm) < min_bed:  # some rows store length as width
             dropped["fits"] += 1

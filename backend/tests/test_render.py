@@ -454,7 +454,7 @@ def test_facing_says_where_a_bed_headboard_is():
 
 def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
     import backend.nodes.render as node
-    monkeypatch.setattr(node.rt, "piece_kind", lambda pid: "model")
+    monkeypatch.setattr(node.rt, "model_file", lambda pid: "x.glb")
     monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)   # no real model to draw here
     sent = []
 
@@ -464,23 +464,7 @@ def test_pieces_with_a_3d_model_get_no_studio_photo(room, monkeypatch):
 
     render(initial_state(room), (renderer, None))
     refs, prompt = sent[0]
-    assert refs == [] and "Drawn from its real 3D model" in prompt and "never copy it" in prompt
-
-
-def test_a_stand_in_box_is_drawn_as_the_real_product(room, monkeypatch):
-    import backend.nodes.render as node
-    monkeypatch.setattr(node.rt, "piece_kind", lambda pid: "box")       # no real 3D model yet
-    monkeypatch.setattr(node.rt, "product_image", lambda pid: Image.new("RGB", (50, 50)))
-    monkeypatch.setattr(node.rt, "composite_render", lambda img, *a, **k: img)
-    sent = []
-
-    def renderer(photo, guide, refs, prompt):
-        sent.append((refs, prompt))
-        return Image.new("RGB", photo.size, (10, 10, 10))
-
-    render(initial_state(room), (renderer, None))
-    refs, prompt = sent[0]
-    assert refs and "only a plain stand-in box" in prompt and "product photo (image 2)" in prompt
+    assert refs == [] and "Already drawn from its 3D model" in prompt and "never copy it" in prompt
 
 
 def test_when_the_image_model_keeps_adding_furniture_the_exact_preview_is_shown(room):
@@ -664,16 +648,3 @@ def test_a_cut_off_piece_is_never_drawn_twice():
     box = ItemBox(0, bed, (0, 0, 100, 100), 300.0)
     assert ONCE in render_prompt([box], {}, size=(1000, 800))
     assert ONCE in grid_prompt(["north", "east"], [[box], []], {}, [(1000, 800)] * 2, [[""]], [[None]])
-
-
-def test_each_photo_says_exactly_how_many_pieces_it_has():
-    from backend.tools.render import ItemBox, count_line, grid_prompt
-    from backend.schemas.room import Item
-    sofa = Item(product_id="p_0001", category="sofa", w_cm=200, d_cm=90, h_cm=80, price_sar=1, x_cm=100, y_cm=100, reason="x")
-    table = sofa.model_copy(update={"category": "table"})
-    boxes = [ItemBox(0, sofa, (0, 0, 10, 10), 300.0), ItemBox(1, sofa, (20, 0, 30, 10), 300.0),
-             ItemBox(2, table, (40, 0, 50, 10), 300.0)]
-    line = count_line(boxes)
-    assert "exactly 2 sofas, 1 table" in line and "no other furniture" in line
-    assert line in grid_prompt(["north", "east"], [boxes, []], {}, [(100, 100)] * 2, [[""] * 3, []], [[None] * 3, []])
-    assert "no furniture in this photo" in count_line([])

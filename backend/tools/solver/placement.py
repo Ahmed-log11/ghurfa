@@ -722,207 +722,9 @@ def rug_under_beds(ctx: Ctx, poses: list, fixed: dict) -> list:
     return poses
 
 
-# ---------------------------------------------------------------------------
-# Majlis: seating along the walls, facing the middle (a sofa with its back to the room looked wrong)
-# ---------------------------------------------------------------------------
-
-_BACK_ROT = {"north": 0, "east": 90, "south": 180, "west": 270}          # back on that wall, facing in
-_OPPOSITE = {"north": "south", "south": "north", "east": "west", "west": "east"}
-_SIDES = {"north": ("west", "east"), "south": ("west", "east"), "east": ("north", "south"),
-          "west": ("north", "south")}
-_MAJLIS_STEP_CM = 10.0                     # moving along a wall to get past a door: this much at a time
-
-
-def _on_wall(ctx: Ctx, i: int, wall: str, along: float) -> tuple[float, float, float]:
-    """Item i with its back against `wall` (1 cm off it), its middle `along` that wall from its west/north end."""
-    s = ctx.items[i]
-    gap = s.d / 2 + 1.0
-    if wall == "north":
-        return along, gap, 0
-    if wall == "south":
-        return along, ctx.L - gap, 180
-    if wall == "west":
-        return gap, along, 270
-    return ctx.W - gap, along, 90
-
-
-def _wall_of(ctx: Ctx, pose) -> str | None:
-    """The wall the item's back is against (within AGAINST_WALL_MAX_GAP_CM), else None."""
-    wall = back_wall(pose)
-    if wall is None:
-        return None
-    x, y, _ = pose
-    return wall if {"north": y, "south": ctx.L - y, "west": x, "east": ctx.W - x}[wall] < 200 else None
-
-
-def _ok(ctx: Ctx, layout: list) -> bool:
-    """Every hard rule passes for the pieces placed so far (the others are lifted out while arranging)."""
-    return all_pass(evaluate(ctx, layout, partial=True, soft=False))
-
-
-def _try_on_wall(ctx: Ctx, poses: list, i: int, wall: str) -> list | None:
-    """Item i on `wall`: in its middle if every hard rule passes, else the nearest spot along it that does."""
-    s = ctx.items[i]
-    length = ctx.W if wall in ("north", "south") else ctx.L
-    lo, hi = s.w / 2 + 1.0, length - s.w / 2 - 1.0
-    if lo > hi:
-        return None
-    mid = length / 2
-    k = 0
-    while True:
-        offsets = [0.0] if k == 0 else [k * _MAJLIS_STEP_CM, -k * _MAJLIS_STEP_CM]
-        if all(not (lo <= mid + o <= hi) for o in offsets):
-            return None
-        for o in offsets:
-            if lo <= mid + o <= hi:
-                trial = list(poses)
-                trial[i] = _on_wall(ctx, i, wall, mid + o)
-                if _ok(ctx, trial):
-                    return trial
-        k += 1
-
-
-def arrange_majlis(ctx: Ctx, poses: list, fixed: dict) -> list:
-    """In a majlis the sofas line the walls and face the middle: the main (widest) sofa in the middle of its
-    wall (the search put it on the longest free one), the second on the opposite wall facing it, a third and
-    fourth on the side walls (a U). Then the coffee table in the middle of the seating, the rug centred under
-    it, and a floor lamp beside the main sofa's end. Every move must keep all hard rules (door swing,
-    windows, nothing overlapping); a move that cannot is skipped and that piece stays where the search put
-    it. Pieces the user pinned are never moved."""
-    if ctx.rtype != "majlis" or not all_pass(evaluate(ctx, poses, soft=False)):
-        return poses
-    sofas = sorted((i for i, s in enumerate(ctx.items) if s.cat == "sofa" and poses[i] is not None),
-                   key=lambda i: -ctx.items[i].w)
-    if not sofas:
-        return poses
-    start = list(poses)
-    # lift every piece that will be arranged out of the room, then put them back one by one
-    lifted = [i for i, s in enumerate(ctx.items) if poses[i] is not None and i not in fixed
-              and (s.cat in ("sofa", "table", "rug", "decor") or (s.cat == "lighting" and not is_tabletop(s)))]
-    poses = [None if i in lifted else p for i, p in enumerate(poses)]
-    main = sofas[0]
-    main_wall = _wall_of(ctx, start[main]) or max(("north", "south", "east", "west"), key=lambda w: ctx.W if w in ("north", "south") else ctx.L)
-    side_a, side_b = _SIDES[main_wall]
-    # the side wall with more room first (the other one may have the door)
-    sides = sorted((side_a, side_b), key=lambda w: sum(1 for o in ctx.ops if o.wall == w))
-    plan = [main_wall, _OPPOSITE[main_wall], *sides]
-    used: set[str] = set()
-    for i in sofas:
-        if i in fixed:
-            used.add(_wall_of(ctx, poses[i]) or "")
-            continue
-        for wall in plan:
-            if wall in used:
-                continue
-            trial = _try_on_wall(ctx, poses, i, wall)
-            if trial is not None:
-                poses, _ = trial, used.add(wall)
-                break
-    if poses[main] is None:
-        return start                          # the main sofa found no wall: keep the search's layout
-    poses = _table_and_rug_in_middle(ctx, poses, fixed, [i for i in sofas if poses[i] is not None], main, start)
-    poses = _lamp_by_sofa(ctx, poses, fixed, main)
-    # what is left (decor, a piece that found no new spot): on the table it stood on, where the search put it,
-    # or in a free corner (place_on_surfaces then settles small decor on a surface)
-    tables = [j for j, s in enumerate(ctx.items) if s.cat == "table" and poses[j] is not None]
-    for i in lifted:
-        if poses[i] is not None:
-            continue
-        s = ctx.items[i]
-        hw, hd = s.w / 2 + 1.0, s.d / 2 + 1.0
-        corners = [(hw, hd), (ctx.W - hw, hd), (hw, ctx.L - hd), (ctx.W - hw, ctx.L - hd)]
-        spots = ([poses[j] for j in tables] if is_tabletop(s) else []) + [start[i]] + [(x, y, 0) for x, y in corners]
-        for spot in spots:
-            trial = list(poses)
-            trial[i] = spot
-            if _ok(ctx, trial):
-                poses = trial
-                break
-    return poses if all_pass(evaluate(ctx, poses, soft=False)) else start
-
-
-# a coffee table in front of a sofa with nobody facing it: this far from the sofa's front (legroom)
-TABLE_FROM_SOFA_CM = 45.0
-
-
-def _seating_middle(ctx: Ctx, poses: list, sofas: list[int], main: int, table_d: float) -> tuple[float, float]:
-    """Where the coffee table goes: on each axis, halfway between the fronts of two sofas facing each other;
-    in front of the main sofa (TABLE_FROM_SOFA_CM away) when nobody sits opposite it; across, the middle of
-    the main sofa (or between the side sofas)."""
-    fronts: dict[str, float] = {}
-    for i in sofas:
-        wall = _wall_of(ctx, poses[i])
-        if wall is None:
-            continue
-        x, y, _ = poses[i]
-        d = ctx.items[i].d
-        fronts[wall] = {"north": y + d / 2, "south": y - d / 2, "west": x + d / 2, "east": x - d / 2}[wall]
-    main_wall = _wall_of(ctx, poses[main]) or "north"
-    mx, my, _ = poses[main]
-    toward = {"north": 1.0, "west": 1.0, "south": -1.0, "east": -1.0}[main_wall]
-    opp = _OPPOSITE[main_wall]
-    if opp in fronts:
-        depth_pos = (fronts[main_wall] + fronts[opp]) / 2
-    else:
-        depth_pos = fronts[main_wall] + toward * (TABLE_FROM_SOFA_CM + table_d / 2)
-    a, b = _SIDES[main_wall]
-    across = (fronts[a] + fronts[b]) / 2 if a in fronts and b in fronts else (mx if main_wall in ("north", "south") else my)
-    return (across, depth_pos) if main_wall in ("north", "south") else (depth_pos, across)
-
-
-def _table_and_rug_in_middle(ctx: Ctx, poses: list, fixed: dict, sofas: list[int], main: int, start: list) -> list:
-    tables = [i for i, s in enumerate(ctx.items) if s.cat == "table" and start[i] is not None and i not in fixed]
-    rugs = [i for i, s in enumerate(ctx.items) if s.cat == "rug" and start[i] is not None and i not in fixed]
-    main_wall = _wall_of(ctx, poses[main])
-    rot = poses[main][2] % 180
-    table_d = ctx.items[tables[0]].d if tables else 0.0
-    cx, cy = _seating_middle(ctx, poses, sofas, main, table_d)
-    if tables:
-        trial = list(poses)
-        trial[tables[0]] = (cx, cy, rot)
-        if _ok(ctx, trial):
-            poses = trial
-    if rugs:
-        r = rugs[0]
-        rug = ctx.items[r]
-        along_x = main_wall in ("north", "south", None)          # the rug's long side along the main sofa
-        rrot = 0 if (rug.w >= rug.d) == along_x else 90
-        hw, hd = (rug.w / 2, rug.d / 2) if rrot == 0 else (rug.d / 2, rug.w / 2)
-        trial = list(poses)
-        trial[r] = (min(max(cx, hw), ctx.W - hw), min(max(cy, hd), ctx.L - hd), rrot)
-        if _ok(ctx, trial):
-            poses = trial
-    return poses
-
-
-def _lamp_by_sofa(ctx: Ctx, poses: list, fixed: dict, main: int) -> list:
-    """A floor lamp against the wall, just beside one end of the main sofa (guidelines.lamp_near_seat)."""
-    lamps = [i for i, s in enumerate(ctx.items) if s.cat == "lighting" and poses[i] is None and i not in fixed
-             and not is_tabletop(s)]
-    wall = _wall_of(ctx, poses[main])
-    if not lamps or wall is None:
-        return poses
-    x, y, _ = poses[main]
-    along = x if wall in ("north", "south") else y
-    for lamp in lamps:
-        reach = ctx.items[main].w / 2 + max(ctx.items[lamp].w, ctx.items[lamp].d) / 2 + 8.0
-        for side in (1, -1):
-            trial = list(poses)
-            lx, ly, _ = _on_wall(ctx, lamp, wall, along + side * reach)
-            trial[lamp] = (lx, ly, 0)
-            if _ok(ctx, trial):
-                poses = trial
-                break
-    return poses
-
-
-# A table lamp stands on a nightstand or a desk (where you read); decor may also go on a table or TV unit.
-LAMP_SURFACES = ("nightstand", "desk")
-
-
 def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
     """Puts each table lamp / small decor piece on top of a surface: a nightstand first, then a desk,
-    TV unit or table (a lamp: a nightstand or desk only), one piece per surface, in the middle of it and turned like it. Pieces the user
+    TV unit or table, one piece per surface, in the middle of it and turned like it. Pieces the user
     pinned stay where they are; a piece with no free surface stays on the floor where the search put it."""
     poses = list(poses)
     hosts = sorted((j for j, s in enumerate(ctx.items) if s.cat in SURFACE_CATS and poses[j] is not None),
@@ -936,8 +738,6 @@ def place_on_surfaces(ctx: Ctx, poses: list, fixed: dict) -> list:
             host = ctx.items[j]
             if j in used or max(s.w, s.d) > max(host.w, host.d) or min(s.w, s.d) > min(host.w, host.d):
                 continue
-            if s.cat == "lighting" and host.cat not in LAMP_SURFACES:
-                continue                     # a lamp on a nightstand or desk, never on the coffee table
             hx, hy, hrot = poses[j]
             poses[i] = (hx, hy, hrot)
             used.add(j)
@@ -970,7 +770,6 @@ def solve(room: dict, pinned=frozenset(), seed: int = 0, *, iters: int = 4000, r
     poses = centre_beds(ctx, poses, fixed)         # the bed in the middle of its wall, its nightstands with it
     poses = centre_beds_again(ctx, poses, fixed, seed, iters, restarts)   # something in the way: re-place the rest
     poses = rug_under_beds(ctx, poses, fixed)      # the rug in the middle of the bed, past its foot
-    poses = arrange_majlis(ctx, poses, fixed)      # majlis: sofas along the walls facing in, table and rug between
     poses = place_on_surfaces(ctx, poses, fixed)   # table lamps and small decor go on the nightstands
     outcomes = evaluate(ctx, poses, measure=True)
     requests = []

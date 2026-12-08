@@ -277,19 +277,3 @@ def test_render_camera_puts_the_wall_corners_where_they_were_tapped(client, tmp_
 
 def test_render_camera_of_an_unknown_render_is_404(client):
     assert client.get(f"/api/rooms/{ROOM_ID}/renders/r_999/camera").status_code == 404
-
-
-def test_asking_again_for_the_same_design_makes_no_second_render(client, tmp_path, monkeypatch):
-    monkeypatch.setenv("GHURFA_RENDERS_DIR", str(tmp_path / "renders"))
-    upload(client, ["north"], fake_detector(conf=0.9))
-    calls = []
-
-    def renderer(pasted, guide, refs, prompt):
-        calls.append(1)
-        return pasted
-
-    app.dependency_overrides[photo_routes.render_models_dep] = lambda: (renderer, None)
-    first = client.post(f"/api/rooms/{ROOM_ID}/render?all_walls=true")
-    again = client.post(f"/api/rooms/{ROOM_ID}/render?all_walls=true")     # the tab opened again
-    assert first.status_code == again.status_code == 200
-    assert len(calls) == 1 and again.json()["render"]["id"] == first.json()["render"]["id"]

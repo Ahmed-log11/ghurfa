@@ -31,7 +31,6 @@ REASON_MAX = 160
 MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 
 LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
-MAJLIS_MORE_SEATS_M2 = (16.0, 25.0)   # a majlis this big aims at 2, then 3 sofas (seating around the room)
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
 STORAGE_WORDS = {"storage", "closet", "clothes", "organised", "organized"}
@@ -89,10 +88,7 @@ def room_plan(room: Room) -> RoomPlan:
         if words & STUDY_WORDS:
             base += [("desk", 1, 1, 1, False), ("desk_chair", 1, 1, 1, False)]
     else:
-        # a bigger majlis is lined with more seating (one sofa left the room looking empty)
-        area_m2 = room.room.width_cm * room.room.length_cm / 10_000
-        sofas = 1 + (area_m2 >= MAJLIS_MORE_SEATS_M2[0]) + (area_m2 >= MAJLIS_MORE_SEATS_M2[1])
-        base = [("sofa", 1, 4, sofas, True), ("table", 0, 2, 1, False), ("rug", 0, 2, 1, False),
+        base = [("sofa", 1, 4, 1, True), ("table", 0, 2, 1, False), ("rug", 0, 2, 1, False),
                 ("lighting", 0, 2, 1, False), ("decor", 0, 3, 1, False)]
     if words & TV_WORDS:
         base.append(("tv_unit", 0, 1, 1, False))

@@ -717,18 +717,3 @@ def test_after_the_3d_limit_only_ready_products(room, monkeypatch, tmp_path):
     monkeypatch.setenv("GHURFA_TRELLIS_LIMIT", "100")
     monkeypatch.setattr(p3d, "modelled_ids", lambda: {"p_0099"})
     assert ids(match(room, "nightstand", limit=50)) == ["p_0099"]
-
-
-def test_table_lamps_are_for_bedrooms_only(room):
-    from backend.tools.matching import is_table_lamp
-    majlis = room.model_copy(update={"room": room.room.model_copy(update={"type": "majlis"})})
-    for c in match(majlis, "lighting").candidates:
-        assert not is_table_lamp(get_catalog().get(c.product_id))
-
-
-def test_a_big_majlis_aims_at_more_seating(room):
-    from backend.tools.selection import room_plan
-    def sofas(w, l):
-        r = room.model_copy(update={"room": room.room.model_copy(update={"type": "majlis", "width_cm": w, "length_cm": l})})
-        return next(n.target_qty for n in room_plan(r).needs if n.category == "sofa")
-    assert (sofas(350, 400), sofas(450, 400), sofas(600, 500)) == (1, 2, 3)

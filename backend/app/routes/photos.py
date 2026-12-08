@@ -28,7 +28,6 @@ Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped
 
 from __future__ import annotations
 
-import asyncio
 import io
 import json
 import math
@@ -269,23 +268,14 @@ def update_openings(room_id: str, body: OpeningsUpdate, user: User = Depends(cur
     return saved.openings
 
 
-# One render at a time per room: the screen may ask again while a render is still running (the tab opened
-# again, a second browser tab); that request waits for the first and gets its photos, never a second paid call.
-_render_locks: dict[str, asyncio.Lock] = {}
-
-
 @router.post("/render", response_model=RenderResponse, responses=_ERRORS)
 async def make_render(room_id: str, all_walls: bool = False, models=Depends(render_models_dep),
                       user: User = Depends(current_user)) -> RenderResponse:
-    """all_walls=true: one realistic photo per wall photo (the 360 view), all from one image call; `render`
-    is the last one, GET /rooms/{id} has them all. Else one photo of the wall that shows the most furniture.
-    A request for a design whose photos are already made (or being made) gets those, without a new call."""
-    async with _render_locks.setdefault(room_id, asyncio.Lock()):
-        room = _room(room_id, user)
-        if all_walls and render_node.renders_show_design(room):
-            return RenderResponse(render=room.renders[-1], message="The photos of this design are ready.")
-        # this runs the render node (image model calls are slow, so off the event loop)
-        out = await run_in_threadpool(render_node.render, initial_state(room), models, all_walls)
-        saved = store.save_room(out["room"])
-        new = saved.renders[-1] if len(saved.renders) > len(room.renders) else None
-        return RenderResponse(render=new, message=out["events"][-1].text)
+    """all_walls=true: one realistic photo per wall photo (the 360 view), made side by side; `render` is the
+    last one, GET /rooms/{id} has them all. Else one photo of the wall that shows the most furniture."""
+    room = _room(room_id, user)
+    # this runs the render node (image model calls are slow, so off the event loop)
+    out = await run_in_threadpool(render_node.render, initial_state(room), models, all_walls)
+    saved = store.save_room(out["room"])
+    new = saved.renders[-1] if len(saved.renders) > len(room.renders) else None
+    return RenderResponse(render=new, message=out["events"][-1].text)

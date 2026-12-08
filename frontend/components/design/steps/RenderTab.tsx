@@ -22,19 +22,13 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import { errorText, getRoom, makeRender, renderImageUrl } from '@/lib/api';
 import type { StepProps } from '../DesignFlow';
-import type { Item, Render, RenderResponse, Room, Wall } from '@/lib/room';
+import type { Item, Render, Room, Wall } from '@/lib/room';
 import s from '../flow.module.css';
 import ProductSpots from './ProductSpots';
 
 /** Turning right (clockwise, seen from above) goes north → east → south → west. */
 const WALLS: Wall[] = ['north', 'east', 'south', 'west'];
 const DRAG_PX = 50;    // a drag this long turns to the next wall
-
-// A render runs for a minute or two and is paid for: it belongs to the room, not to this tab. Opening the
-// 3D or the plan and coming back remounts this tab; it must join the render already running (and know
-// which design was last sent), never start a second one.
-const running = new Map<string, Promise<RenderResponse>>();      // room id -> the render in progress
-const sentKey = new Map<string, string>();                         // room id -> the design last sent
 
 /** The wall photos the renders are made from (the newest of each wall, with its corners): a new or
  *  changed wall photo needs new renders too, or that wall would have none (or an old one). */
@@ -98,7 +92,7 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
   // unless a photographed wall has none (a wall photo added after them): then all walls are made again
   const key = `${layoutKey(room.items)}#${photosKey(room)}`;
   const complete = shots.length > 0 && [...photoWalls].every((w) => shots.some((v) => v.wall === w));
-  const rendered = useRef<string | null>(complete || sentKey.get(room.id) === key ? key : null);
+  const rendered = useRef<string | null>(complete ? key : null);
 
   const make = async () => {
     if (busy) return;
@@ -107,12 +101,7 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
     setNote(null);
     setFailed(false);
     try {
-      let job = running.get(room.id);
-      if (!job) {                                             // every photographed wall, one image call
-        job = makeRender(room.id, true).finally(() => running.delete(room.id));
-        running.set(room.id, job);
-      }
-      const res = await job;
+      const res = await makeRender(room.id, true);           // every photographed wall, side by side
       if (res.render) {
         const fresh = await getRoom(room.id);                   // all the new photos, one per wall
         set({ backendRoom: { ...room, renders: fresh.renders ?? [] } });
@@ -130,22 +119,15 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
 
   // this renders by itself when the photos do not show the current layout (none yet, or an edit),
   // once the 3D models are ready; the ref stops a second start for the same layout
-  // a render started before this tab was opened again: wait for it here too (spinner, then its photos)
-  useEffect(() => {
-    if (running.has(room.id) && !busy) void make();
-  }, [room.id]); // eslint-disable-line react-hooks/exhaustive-deps
-
   useEffect(() => {
     if (!modelsReady || busy || rendered.current === key) return;
     rendered.current = key;
-    sentKey.set(room.id, key);
     void make();
   }, [modelsReady, busy, key]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const waiting = !modelsReady && rendered.current !== key;
   const turn = (step: number) => shots.length > 1 && setAt((i) => (i + step + shots.length) % shots.length);
-  // the walls as named in step 1 (first to fourth wall): the photos are not taken by compass
-  const wallName = (w: Wall) => (t.raw('wallNames') as string[])[WALLS.indexOf(w)] ?? w;
+  const wallName = (w: Wall) => t(`renderWalls.${w}`);
 
   return (
     <div
