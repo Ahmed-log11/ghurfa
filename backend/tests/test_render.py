@@ -664,3 +664,16 @@ def test_a_cut_off_piece_is_never_drawn_twice():
     box = ItemBox(0, bed, (0, 0, 100, 100), 300.0)
     assert ONCE in render_prompt([box], {}, size=(1000, 800))
     assert ONCE in grid_prompt(["north", "east"], [[box], []], {}, [(1000, 800)] * 2, [[""]], [[None]])
+
+
+def test_each_photo_says_exactly_how_many_pieces_it_has():
+    from backend.tools.render import ItemBox, count_line, grid_prompt
+    from backend.schemas.room import Item
+    sofa = Item(product_id="p_0001", category="sofa", w_cm=200, d_cm=90, h_cm=80, price_sar=1, x_cm=100, y_cm=100, reason="x")
+    table = sofa.model_copy(update={"category": "table"})
+    boxes = [ItemBox(0, sofa, (0, 0, 10, 10), 300.0), ItemBox(1, sofa, (20, 0, 30, 10), 300.0),
+             ItemBox(2, table, (40, 0, 50, 10), 300.0)]
+    line = count_line(boxes)
+    assert "exactly 2 sofas, 1 table" in line and "no other furniture" in line
+    assert line in grid_prompt(["north", "east"], [boxes, []], {}, [(100, 100)] * 2, [[""] * 3, []], [[None] * 3, []])
+    assert "no furniture in this photo" in count_line([])

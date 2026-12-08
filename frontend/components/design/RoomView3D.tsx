@@ -10,6 +10,7 @@ import { productModelUrl, wallTextureUrl } from '@/lib/api';
 import { useTranslations } from 'next-intl';
 import type { Item, Opening, Room, Wall } from '@/lib/room';
 import { CanvasTexture, FrontSide, RepeatWrapping, SRGBColorSpace, Texture, TextureLoader, Vector3, type Group } from 'three';
+import { StandIn, hasStandIn } from './StandIns';
 import { PhotoProjection, useProjectors, type Projector, type RenderColours } from './PhotoProjection';
 import { CATEGORY_COLORS } from './state';
 
@@ -102,6 +103,8 @@ function Model({ it, kind }: { it: Item; kind?: string | null }) {
   const { scene } = useGLTF(`${productModelUrl(it.product_id)}?kind=${kind ?? 'box'}`, false);
   // The same product can be placed twice (two nightstands): each needs its own copy.
   const copy = useMemo(() => scene.clone(true), [scene]);
+  // no real model yet (a box with the store photo): a sofa or table is drawn as its shape (StandIns.tsx)
+  if ((kind ?? 'box') === 'box' && hasStandIn(it)) return <StandIn it={it} scene={scene} />;
   return <primitive object={copy} />;
 }
 

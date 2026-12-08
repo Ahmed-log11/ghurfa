@@ -216,3 +216,28 @@ def test_a_table_lamp_never_goes_on_the_coffee_table():
             "items": items, "openings": []}
     sofa, table, lamp = solve(room, seed=0, iters=600, restarts=1)["room"]["items"]
     assert (lamp["x_cm"], lamp["y_cm"]) != (table["x_cm"], table["y_cm"])
+
+
+def test_majlis_sofas_line_the_walls_facing_the_middle():
+    from backend.tools.solver.placement import solve
+    from backend.tools.solver.rules import back_wall
+    items = [{"category": "sofa", "product_id": "p_0010", "w_cm": 230, "d_cm": 95, "h_cm": 85},
+             {"category": "sofa", "product_id": "p_0013", "w_cm": 180, "d_cm": 90, "h_cm": 85},
+             {"category": "sofa", "product_id": "p_0013", "w_cm": 180, "d_cm": 90, "h_cm": 85},
+             {"category": "table", "product_id": "p_0011", "w_cm": 110, "d_cm": 60, "h_cm": 40},
+             {"category": "rug", "product_id": "p_0014", "w_cm": 300, "d_cm": 200, "h_cm": 2}]
+    room = {"room": {"type": "majlis", "width_cm": 550, "length_cm": 600, "height_cm": 280}, "items": items,
+            "openings": [{"kind": "door", "wall": "west", "offset_cm": 380, "width_cm": 90, "hinge": "left", "swing": "in"}]}
+    out = solve(room, seed=0, iters=800, restarts=1)
+    assert all(o.passed for o in out["outcomes"] if o.applies and o.level == "hard")
+    placed = out["room"]["items"]
+    walls = []
+    for s in placed[:3]:
+        pose = (s["x_cm"], s["y_cm"], s["rotation_deg"])
+        wall = back_wall(pose)
+        gap = {"north": s["y_cm"], "south": 600 - s["y_cm"], "west": s["x_cm"], "east": 550 - s["x_cm"]}[wall]
+        assert gap <= s["d_cm"] / 2 + 10                      # its back against that wall, facing the middle
+        walls.append(wall)
+    assert len(set(walls)) == 3                                # three different walls (a U), none in the middle
+    table, rug = placed[3], placed[4]
+    assert (table["x_cm"], table["y_cm"]) == (rug["x_cm"], rug["y_cm"])    # the rug centred under the table

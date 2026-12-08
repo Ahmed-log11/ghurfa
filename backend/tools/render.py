@@ -473,6 +473,7 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         ref_text = piece_text(b.item.product_id, b.item.category, ref)
         lines.append(f"{n}. {b.item.category}: {name} "
                      f"({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x {b.item.h_cm:.0f} cm{where}{turn}).{ref_text}")
+    lines.append(count_line(boxes))
     if missing:
         names_missing = ", ".join(f"{n} ({boxes[n - 1].item.category})" for n in missing if 0 < n <= len(boxes))
         if EXTRA in missing:
@@ -578,6 +579,7 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
             ref_text = piece_text(b.item.product_id, b.item.category, ref)
             lines.append(f"{k + 1}.{n} {b.item.category}: {name} ({b.item.w_cm:.0f} x {b.item.d_cm:.0f} x "
                          f"{b.item.h_cm:.0f} cm, {_where(b.box, sizes[k])} of the photo{turn}).{ref_text}")
+        lines.append(count_line(boxes[k]))
         gone = (missing or [[]] * len(walls))[k]
         if EXTRA in gone:
             lines.append(f"In the last try photo {k + 1} got furniture that is not in its list (for example a second "
@@ -593,6 +595,25 @@ def grid_prompt(walls: list[Wall], boxes: list[list[ItemBox]], names: dict[str, 
 # the image model "completed" the cut part as a second piece.
 ONCE = ("Each listed piece appears exactly once in its photo. A piece cut off by the edge of a photo stays cut off "
         "at that edge: never draw a second copy of it, whole or in part, anywhere else.")
+
+
+_COUNT_NAMES = {"lighting": ("lamp", "lamps"), "decor": ("decor piece", "decor pieces"),
+                "tv_unit": ("TV unit", "TV units"), "desk_chair": ("desk or chair", "desks or chairs"),
+                "dresser": ("dresser", "dressers"), "wardrobe": ("wardrobe", "wardrobes")}
+
+
+def count_line(boxes: list[ItemBox]) -> str:
+    """The exact number of each kind of piece in one photo: without it the image model added sofas (a majlis
+    with two sofas came back with four)."""
+    counts: dict[str, int] = {}
+    for b in boxes:
+        counts[b.item.category] = counts.get(b.item.category, 0) + 1
+    parts = []
+    for cat, n in counts.items():
+        one, many = _COUNT_NAMES.get(cat, (cat, cat + "s"))
+        parts.append(f"{n} {one if n == 1 else many}")
+    return ("Count: exactly " + ", ".join(parts) + " in this photo, and no other furniture (no extra sofa, "
+            "chair, table or bed).") if parts else "There is no furniture in this photo: add none."
 
 
 CHECK_PROMPT = (

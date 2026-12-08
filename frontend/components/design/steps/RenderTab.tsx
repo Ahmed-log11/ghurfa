@@ -144,7 +144,8 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
 
   const waiting = !modelsReady && rendered.current !== key;
   const turn = (step: number) => shots.length > 1 && setAt((i) => (i + step + shots.length) % shots.length);
-  const wallName = (w: Wall) => t(`renderWalls.${w}`);
+  // the walls as named in step 1 (first to fourth wall): the photos are not taken by compass
+  const wallName = (w: Wall) => (t.raw('wallNames') as string[])[WALLS.indexOf(w)] ?? w;
 
   return (
     <div
