@@ -92,6 +92,8 @@ class RoomSummary(BaseModel):
     step: int = Field(ge=0, le=7)
     # budget.total_sar once the Budget tool has run (catalog prices), else None.
     total_sar: float | None = None
+    # Id of the room's latest render (GET /rooms/{id}/renders/{render_id}/image), else None.
+    cover_render_id: str | None = None
     created_at: datetime
     updated_at: datetime
 

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import AssistantFab from '@/components/app/AssistantFab';
 import { useLang } from '@/components/app/useLang';
-import { ApiError, createRoom, errorText, getRoom, uploadPhotos } from '@/lib/api';
+import { createRoom, errorText, getRoom, uploadPhotos } from '@/lib/api';
 // Screen 2 (Basma)
 import { saveOpenings } from '@/lib/api';
 // Assist (Ahmed)
@@ -59,7 +59,6 @@ export default function DesignFlow() {
   /** a backend call is running: no double submit, step inputs locked */
   const [busy, setBusy] = useState(false);
   /** the room scout's "add a photo" message; shown once, the next Next goes on anyway */
-  const [warning, setWarning] = useState<string | null>(null);
 
   // ?room=bedroom&step=3 (links from the profile). Read once on the client.
   // A sample room or 'new' starts from the mock; a real id (room_…) is loaded from the backend.
@@ -95,7 +94,7 @@ export default function DesignFlow() {
   }
   if (!st) return <div className={s.page} />;
 
-  const set = (patch: Partial<FlowState>) => { setError(null); setWarning(null); setSt((cur) => (cur ? { ...cur, ...patch } : cur)); };
+  const set = (patch: Partial<FlowState>) => { setError(null); setSt((cur) => (cur ? { ...cur, ...patch } : cur)); };
   const designed = st.reached >= 6;
   /** A new room or one from the backend; the sample rooms (bedroom/living/majlis) stay mock. */
   const live = st.roomId === 'new' || st.backendRoom != null;
@@ -126,7 +125,8 @@ export default function DesignFlow() {
 
   /**
    * Step 1 → backend: create the room (once), then upload only the photos not uploaded yet.
-   * Resolves true to go on to step 2, false to stay (warning shown). Throws ApiError.
+   * Always resolves true (go on to step 2). needs_more_photos is ignored on purpose: step 2 is
+   * where the user checks and fixes the doors and windows. Throws ApiError.
    */
   const saveStep1 = async (): Promise<boolean> => {
     let room = st.backendRoom;
@@ -138,15 +138,10 @@ export default function DesignFlow() {
       set({ backendRoom: room, roomId: room.id, name: TYPE_NAMES[type] });
     }
     const todo = st.photoFiles.flatMap((f, i) => (f ? [i] : []));
-    if (todo.length === 0) return true; // second Next after a warning, or nothing new
+    if (todo.length === 0) return true; // nothing new to upload
     const res = await uploadPhotos(room.id, todo.map((i) => st.photoFiles[i]!), todo.map((i) => WALLS[i]));
     // The answer has no photos list; backendRoom.photos is refreshed by GET /rooms/{id} on reload.
     set({ backendRoom: { ...room, openings: res.openings }, photoFiles: st.photoFiles.map(() => null) });
-    if (res.needs_more_photos) {
-      // Kept in English (the backend's text); Arabic shows our own text, see the warning below.
-      setWarning(res.message ?? new ApiError(0, 'low_confidence', '').text('en'));
-      return false;
-    }
     return true;
   };
 
@@ -182,7 +177,6 @@ export default function DesignFlow() {
     if (st.step === 1 && live) {
       setBusy(true);
       setError(null);
-      setWarning(null);
       try {
         if (!(await saveStep1())) return;
       } catch (e) {
@@ -296,12 +290,6 @@ export default function DesignFlow() {
           </fieldset>
 
           {error && <p className={s.error} role="alert">{error}</p>}
-          {warning && (
-            <div className={s.viewBanner} role="status">
-              <span>{lang === 'ar' ? t('photoWarn') : warning}</span>
-              <span className={s.small}>{t('photoWarnHint')}</span>
-            </div>
-          )}
 
           <div className={s.actions}>
             <button type="button" className={s.backBtn} onClick={back} disabled={st.step === 1 || busy || st.designRunning /* Screen 5 (Ahmed) */}>{t('back')}</button>

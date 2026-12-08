@@ -25,6 +25,18 @@ export const ROOM_NAMES: Record<RoomSummary['type'], { ar: string; en: string }>
 
 // One request pair per page load, shared by every component that asks (nav, profile, guard).
 let pending: Promise<Account> | null = null;
+// Every mounted useAccount, so a change (a deleted room) reaches the nav and the page at once.
+const listeners = new Set<(a: Account) => void>();
+
+/**
+ * After DELETE /rooms/{id}: drop the room from the shared account. The profile list, the nav's
+ * room count and its "Continue" link (which may have pointed at this room) all update.
+ */
+export function removeRoom(id: string): void {
+  if (!pending) return;
+  pending = pending.then((a) => (a.status === 'signedIn' ? { ...a, rooms: a.rooms.filter((r) => r.id !== id) } : a));
+  pending.then((a) => listeners.forEach((l) => l(a)));
+}
 
 async function fetchAccount(): Promise<Account> {
   if (!getToken()) return { status: 'signedOut' };
@@ -45,7 +57,8 @@ export function useAccount(): Account {
     let live = true;
     pending ??= fetchAccount();
     pending.then((a) => { if (live) setAccount(a); });
-    return () => { live = false; };
+    listeners.add(setAccount);
+    return () => { live = false; listeners.delete(setAccount); };
   }, []);
   return account;
 }

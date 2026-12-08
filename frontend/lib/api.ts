@@ -169,6 +169,8 @@ export type RoomSummary = {
   step: number;
   /** budget.total_sar once the Budget tool has run, else null. */
   total_sar: number | null;
+  /** Id of the room's latest render (load it with renderImageUrl), else null. */
+  cover_render_id: string | null;
   created_at: string;
   updated_at: string;
 };
@@ -178,6 +180,11 @@ export type RoomSummary = {
 /** POST /rooms → the new Room (201). Sizes out of range → ApiError 'invalid_dimensions'. */
 export function createRoom(body: CreateRoomRequest): Promise<Room> {
   return api<Room>('/rooms', { method: 'POST', body });
+}
+
+/** DELETE /rooms/{id} → nothing (204). The room, its photos and renders are gone; cannot be undone. */
+export function deleteRoom(id: string): Promise<void> {
+  return api<void>(`/rooms/${encodeURIComponent(id)}`, { method: 'DELETE' });
 }
 
 /** GET /rooms/{id} → the Room, or ApiError 'room_not_found'. */

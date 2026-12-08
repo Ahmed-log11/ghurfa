@@ -174,13 +174,11 @@
     "uploaded": "Uploaded",
     "soon": "Soon",
     "typeLocked": "This room is saved, so its type and size can't be changed here",
-    "photoWarn": "We need a clearer photo of one wall to place the doors and windows accurately",
     "planTitle": "Floor plan",
     "area": "Area: {area} m²",
     "dimsError": "Enter width and length (150 to 1500 cm) and height (200 to 600 cm)",
     "typeError": "This room type is coming soon. Pick Bedroom or Majlis",
     "saving": "Saving…",
-    "photoWarnHint": "Add the photo asked for, or press Next again and fix the openings on the next step",
     "photosError": "Add at least two photos",
     "wallPhoto": "Wall photo with detected openings",
     "door": "Door",
@@ -502,7 +500,13 @@
     "signOut": "Sign out",
     "screen": "My rooms",
     "since": "Member since {date}",
-    "noLists": "Your shopping lists show up here once you finish designing a room"
+    "noLists": "Your shopping lists show up here once you finish designing a room",
+    "delete": "Delete",
+    "deleteAria": "Delete {name}",
+    "deleteAsk": "Delete this room? This cannot be undone.",
+    "deleteYes": "Delete",
+    "cancel": "Cancel",
+    "deleting": "Deleting…"
   },
   "assistant": {
     "open": "Open the assistant",

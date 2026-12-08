@@ -1,16 +1,16 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
 import SiteNav from '@/components/nav/SiteNav';
 import AssistantFab from '@/components/app/AssistantFab';
 import { useLang } from '@/components/app/useLang';
 import { sar } from '@/components/app/mock';
-import { ROOM_NAMES, signInUrl, useAccount } from '@/components/nav/session';
-import { ApiError, signOut, type RoomSummary } from '@/lib/api';
+import { removeRoom, ROOM_NAMES, signInUrl, useAccount } from '@/components/nav/session';
+import { ApiError, deleteRoom, renderImageUrl, signOut, type RoomSummary } from '@/lib/api';
 import s from './profile.module.css';
 
-/** Card picture by room type until rooms have their own photo or render in the list. */
+/** Card picture by room type: shown for rooms with no render, while the render loads, and if it fails. */
 const ROOM_IMG: Record<RoomSummary['type'], string> = {
   bedroom: '/landing/rooms/bedroom.webp',
   majlis: '/landing/band/cozy-room.webp',
@@ -25,6 +25,39 @@ const onSignOut = (e: React.MouseEvent<HTMLAnchorElement>) => {
   signOut().finally(() => window.location.assign('/'));
 };
 
+
+/**
+ * The room's latest render as an object URL (the image route needs the sign-in token, so it
+ * cannot be a plain src), or null: no render, still loading, or failed. Revoked on unmount.
+ */
+function useCover(roomId: string, renderId: string | null): string | null {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(null);
+    if (!renderId) return;
+    const ctrl = new AbortController();
+    let made: string | null = null;
+    renderImageUrl(roomId, renderId, ctrl.signal)
+      .then((u) => {
+        if (ctrl.signal.aborted) URL.revokeObjectURL(u);
+        else { made = u; setUrl(u); }
+      })
+      .catch(() => {}); // the template picture stays
+    return () => { ctrl.abort(); if (made) URL.revokeObjectURL(made); };
+  }, [roomId, renderId]);
+  return url;
+}
+
+/** The render if loaded, else the template; a render that will not draw falls back to the template. */
+function RoomImg({ r, alt, className }: { r: RoomSummary; alt: string; className: string }) {
+  const cover = useCover(r.id, r.cover_render_id);
+  const [broken, setBroken] = useState<string | null>(null);
+  const src = cover && cover !== broken ? cover : ROOM_IMG[r.type];
+  return <img src={src} alt={alt} className={className} onError={() => { if (src === cover) setBroken(cover); }} />;
+}
+
+// A text button with the .link look (profile.module.css has no button style for it).
+const TEXT_BTN: React.CSSProperties = { background: 'none', border: 0, fontFamily: 'inherit', cursor: 'pointer' };
 
 export default function Profile() {
   const { lang, dir, setLang, toggle } = useLang();
@@ -86,7 +119,7 @@ export default function Profile() {
           <div className={s.box}>
             {finished.map((r) => (
               <div key={r.id} className={s.listRow}>
-                <img src={ROOM_IMG[r.type]} alt="" className={s.listImg} />
+                <RoomImg r={r} alt="" className={s.listImg} />
                 <div className={s.listText}>
                   <span className={s.strong}>{ROOM_NAMES[r.type][lang]}</span>
                   <span className={s.sub}>{t('size', { w: r.width_cm, l: r.length_cm })}</span>
@@ -129,14 +162,34 @@ export default function Profile() {
 
 function RoomCard({ r, lang }: { r: RoomSummary; lang: 'ar' | 'en' }) {
   const t = useTranslations('profile');
+  const errors = useTranslations('errors');
+  const [asking, setAsking] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ApiError | null>(null);
   const stepNames = useTranslations('design').raw('labels') as string[];
   const done = r.step === 7;
   const name = ROOM_NAMES[r.type][lang];
   const href = done ? `/design?room=${r.id}&step=6` : `/design?room=${r.id}&step=${r.step}`;
+
+  // DELETE, then drop the room everywhere (this list, shopping lists, the nav's "Continue").
+  const remove = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      await deleteRoom(r.id);
+      removeRoom(r.id);
+    } catch (e) {
+      const err = e instanceof ApiError ? e : new ApiError(0, 'unknown', String(e));
+      if (err.code === 'room_not_found') return removeRoom(r.id); // already gone
+      setError(err);
+      setBusy(false);
+    }
+  };
+
   return (
     <article className={s.roomCard}>
       <div className={s.roomImgWrap}>
-        <img src={ROOM_IMG[r.type]} alt={name} className={s.roomImg} />
+        <RoomImg r={r} alt={name} className={s.roomImg} />
         <span className={done ? s.badge : `${s.badge} ${s.badgeWip}`}>{done ? t('done') : t('inProgress')}</span>
       </div>
       <div className={s.roomBody}>
@@ -153,7 +206,26 @@ function RoomCard({ r, lang }: { r: RoomSummary; lang: 'ar' | 'en' }) {
           <span className={s.sub}>{done ? t('done') : `${t('inProgress')} · ${stepNames[r.step]}`}</span>
           {r.total_sar != null && <span className={s.money}>{sar(r.total_sar, lang)}</span>}
         </div>
-        <a href={href} className={s.link}>{done ? t('openRoom') : t('continue')}</a>
+        <div className={s.roomTop}>
+          <a href={href} className={s.link}>{done ? t('openRoom') : t('continue')}</a>
+          {!asking && (
+            <button type="button" className={s.link} style={{ ...TEXT_BTN, color: 'var(--ink-soft)', fontWeight: 400 }}
+              aria-label={t('deleteAria', { name })} onClick={() => setAsking(true)}>{t('delete')}</button>
+          )}
+        </div>
+        {asking && (
+          <div role="group" aria-label={t('deleteAsk')} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <span className={s.sub}>{t('deleteAsk')}</span>
+            <div style={{ display: 'flex', gap: 18 }}>
+              <button type="button" className={s.link} style={TEXT_BTN} disabled={busy} aria-busy={busy} onClick={remove}>
+                {busy ? t('deleting') : t('deleteYes')}
+              </button>
+              <button type="button" className={s.link} style={{ ...TEXT_BTN, color: 'var(--ink-soft)' }} disabled={busy}
+                onClick={() => { setAsking(false); setError(null); }}>{t('cancel')}</button>
+            </div>
+          </div>
+        )}
+        {error && <p className={s.sub} role="alert" style={{ margin: 0 }}>{errors(error.code)}</p>}
       </div>
     </article>
   );

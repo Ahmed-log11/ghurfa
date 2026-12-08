@@ -3,7 +3,7 @@ test_room_store.py
 
 Owner: Ahmed
 Purpose: Tests for saving and loading rooms in the database (backend/app/store.py) and the
-rooms routes with accounts: create, list my rooms, get, and owner checks.
+rooms routes with accounts: create, list my rooms (with cover render), get, delete, and owner checks.
 Runs on a fresh in-memory SQLite database per test; no Docker needed.
 """
 
@@ -18,7 +18,7 @@ from fastapi.testclient import TestClient
 from backend.app import store
 from backend.app.errors import ApiError, register_error_handlers
 from backend.app.routes import auth, rooms
-from backend.schemas.room import Room, StyleDNA
+from backend.schemas.room import Photo, Render, Room, StyleDNA
 
 ROOM_BODY = {"type": "bedroom", "width_cm": 420, "length_cm": 380, "height_cm": 300,
              "lat": 24.71, "lng": 46.67}
@@ -189,6 +189,103 @@ def test_invalid_dimensions_still_reported(client):
     r = client.post("/api/rooms", json={**ROOM_BODY, "width_cm": 50}, headers=h)
     assert r.status_code == 422
     assert r.json()["error"]["code"] == "invalid_dimensions"
+
+
+# ------------------------------------------------------------------ cover render
+
+
+def user_id(h: dict[str, str]) -> str:
+    return store.user_for_token(h["Authorization"].split()[1])["id"]
+
+
+def room_with_renders(room_id: str, render_ids: list[str]) -> Room:
+    """The sample room as `room_id`, with its photo and renders under that id."""
+    photo = Photo(id="ph_1", url=f"/uploads/{room_id}/ph_1.jpg", wall="north")
+    renders = [Render(id=rid, url=f"/renders/{room_id}/{rid}.png", source_photo="ph_1") for rid in render_ids]
+    return sample_room().model_copy(update={"id": room_id, "photos": [photo], "renders": renders})
+
+
+def test_list_gives_the_latest_render_as_cover(client):
+    h = token_for(client, "a@example.com")
+    plain = client.post("/api/rooms", json=ROOM_BODY, headers=h).json()["id"]
+    store.create_room(room_with_renders("room_rendered", ["r_1", "r_2", "r_3"]), user_id(h))
+    rows = {r["id"]: r for r in client.get("/api/rooms", headers=h).json()}
+    assert rows["room_rendered"]["cover_render_id"] == "r_3"  # the last one
+    assert rows[plain]["cover_render_id"] is None
+
+
+# ------------------------------------------------------------------ delete
+
+
+def test_owner_deletes_room(client):
+    h = token_for(client, "a@example.com")
+    room_id = client.post("/api/rooms", json=ROOM_BODY, headers=h).json()["id"]
+    r = client.delete(f"/api/rooms/{room_id}", headers=h)
+    assert r.status_code == 204 and r.content == b""
+    gone = client.get(f"/api/rooms/{room_id}", headers=h)
+    assert gone.status_code == 404 and gone.json()["error"]["code"] == "room_not_found"
+    assert client.get("/api/rooms", headers=h).json() == []
+
+
+def test_cannot_delete_another_users_room(client):
+    a, b = token_for(client, "a@example.com"), token_for(client, "b@example.com")
+    room_id = client.post("/api/rooms", json=ROOM_BODY, headers=a).json()["id"]
+    r = client.delete(f"/api/rooms/{room_id}", headers=b)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+    assert client.get(f"/api/rooms/{room_id}", headers=a).status_code == 200
+    assert [x["id"] for x in client.get("/api/rooms", headers=a).json()] == [room_id]
+
+
+def test_delete_unknown_room_is_404(client):
+    h = token_for(client, "a@example.com")
+    r = client.delete("/api/rooms/room_nope", headers=h)
+    assert r.status_code == 404 and r.json()["error"]["code"] == "room_not_found"
+
+
+def test_demo_room_cannot_be_deleted(client):
+    h = token_for(client, "a@example.com")
+    assert client.delete("/api/rooms/room_01", headers=h).status_code == 404
+    assert client.get("/api/rooms/room_01", headers=h).status_code == 200
+
+
+def test_delete_needs_sign_in(client):
+    h = token_for(client, "a@example.com")
+    room_id = client.post("/api/rooms", json=ROOM_BODY, headers=h).json()["id"]
+    r = client.delete(f"/api/rooms/{room_id}")
+    assert r.status_code == 401 and r.json()["error"]["code"] == "unauthorized"
+    assert client.get(f"/api/rooms/{room_id}", headers=h).status_code == 200
+
+
+def test_delete_removes_the_rooms_files_only(client, tmp_path, monkeypatch):
+    uploads, renders = tmp_path / "uploads", tmp_path / "renders"
+    monkeypatch.setenv("GHURFA_UPLOADS_DIR", str(uploads))
+    monkeypatch.setenv("GHURFA_RENDERS_DIR", str(renders))
+    h = token_for(client, "a@example.com")
+    store.create_room(room_with_renders("room_gone", ["r_1"]), user_id(h))
+    store.create_room(room_with_renders("room_kept", ["r_1"]), user_id(h))
+    for rid in ("room_gone", "room_kept"):
+        (uploads / rid).mkdir(parents=True)
+        (uploads / rid / "ph_1.jpg").write_bytes(b"jpg")
+        (renders / rid).mkdir(parents=True)
+        (renders / rid / "r_1.png").write_bytes(b"png")
+        (renders / rid / "r_1.json").write_text("{}")
+
+    assert client.delete("/api/rooms/room_gone", headers=h).status_code == 204
+    assert not (uploads / "room_gone").exists()
+    assert not (renders / "room_gone").exists()
+    # The other room's files and the root folders stay.
+    assert (uploads / "room_kept" / "ph_1.jpg").exists()
+    assert (renders / "room_kept" / "r_1.png").exists()
+    assert uploads.is_dir() and renders.is_dir()
+
+
+def test_delete_with_missing_files_is_fine(client, tmp_path, monkeypatch):
+    monkeypatch.setenv("GHURFA_UPLOADS_DIR", str(tmp_path / "uploads"))
+    monkeypatch.setenv("GHURFA_RENDERS_DIR", str(tmp_path / "renders"))
+    h = token_for(client, "a@example.com")
+    store.create_room(room_with_renders("room_nofiles", ["r_1"]), user_id(h))
+    assert client.delete("/api/rooms/room_nofiles", headers=h).status_code == 204
+    assert client.get("/api/rooms", headers=h).json() == []
 
 
 # ------------------------------------------------------------------ production guard

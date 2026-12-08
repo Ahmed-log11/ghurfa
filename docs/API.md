@@ -188,6 +188,7 @@ A room belongs to the user who created it. The owner is kept in the database (`r
 | `POST` | `/rooms` | Create a room from type and dimensions (signed in; the room is yours) | Ahmed |
 | `GET` | `/rooms` | List your saved rooms, most recently changed first (signed in) | Ahmed |
 | `GET` | `/rooms/{id}` | Get the full Room state (signed in; your room only, else `404 room_not_found`) | Ahmed |
+| `DELETE` | `/rooms/{id}` | Delete your room and its photos and renders (`204`, no body) | Ahmed |
 | `POST` | `/rooms/{id}/photos` | Upload photos (multipart); runs opening detection | Person 2 |
 | `PATCH` | `/rooms/{id}/photos/{photo_id}/corners` | User taps the photographed wall's 4 corners (for the render camera) | Person 2 |
 | `PATCH` | `/rooms/{id}/openings` | User confirms or moves openings | Person 2 |
@@ -202,7 +203,7 @@ Response: the new Room state (`qibla_deg` computed from lat/lng).
 ```json
 [
   {"id": "room_8c41d0e2a7b3f915", "type": "bedroom", "width_cm": 420, "length_cm": 380,
-   "step": 4, "total_sar": null,
+   "step": 4, "total_sar": null, "cover_render_id": null,
    "created_at": "2026-12-03T12:00:00Z", "updated_at": "2026-12-03T12:30:00Z"}
 ]
 ```
@@ -218,7 +219,14 @@ Response: the new Room state (`qibla_deg` computed from lat/lng).
   | 6 Your room | `checks.all_rules_pass: true` |
   | 7 Shopping | `budget` |
 - `total_sar`: `budget.total_sar` (catalog prices, from the Budget tool), or `null` before the budget has run.
+- `cover_render_id`: the id of the room's latest render (the last of `renders`), or `null` when it has none.
+  Load it with `GET /rooms/{id}/renders/{render_id}/image` (needs the token, so not a plain `<img src>`).
 The sample room `room_01` has no owner: any signed-in user can open it as a demo, but it is not in anyone's list.
+
+`DELETE /rooms/{id}`: signed in, your room only. Answers `204` with no body. Then deletes, best
+effort, the room's uploaded photos and its renders folder (a missing file is not an error).
+`404 room_not_found` for an unknown id, someone else's room, or the shared demo room `room_01`;
+`401 unauthorized` without a token. It cannot be undone.
 
 `POST /rooms/{id}/photos` response:
 ```json
