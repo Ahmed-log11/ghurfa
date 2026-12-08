@@ -57,6 +57,11 @@ function views(room: Room): { wall: Wall; render: Render }[] {
   return WALLS.filter((w) => newest.has(w)).map((w) => ({ wall: w, render: newest.get(w)! }));
 }
 
+// Kept across tab switches (the tab unmounts): the render still running for each room and the layout it
+// shows. Opening the tab again waits for it instead of starting (and paying for) a second one.
+type Job = { key: string; job: ReturnType<typeof makeRender> };
+const running = new Map<string, Job>();
+
 const chip = { background: 'rgba(0,0,0,0.55)', color: '#fff', padding: '4px 10px', borderRadius: 999 } as const;
 
 export default function RenderTab({ st, set, lang, modelsReady = true, selected = null, onSelect, onItemAction }:
@@ -93,6 +98,10 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
   const key = `${layoutKey(room.items)}#${photosKey(room)}`;
   const complete = shots.length > 0 && [...photoWalls].every((w) => shots.some((v) => v.wall === w));
   const rendered = useRef<string | null>(complete ? key : null);
+  // the tab opened again while its render still runs: show it running and take its result
+  useEffect(() => {
+    if (running.get(room.id)?.key === key) { rendered.current = key; void make(); }
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const make = async () => {
     if (busy) return;
@@ -101,7 +110,14 @@ export default function RenderTab({ st, set, lang, modelsReady = true, selected 
     setNote(null);
     setFailed(false);
     try {
-      const res = await makeRender(room.id, true);           // every photographed wall, side by side
+      let job = running.get(room.id);
+      if (!job || job.key !== key) {
+        job = { key, job: makeRender(room.id, true) };         // every photographed wall, side by side
+        const mine = job;
+        running.set(room.id, mine);
+        mine.job.finally(() => { if (running.get(room.id) === mine) running.delete(room.id); }).catch(() => {});
+      }
+      const res = await job.job;
       if (res.render) {
         const fresh = await getRoom(room.id);                   // all the new photos, one per wall
         set({ backendRoom: { ...room, renders: fresh.renders ?? [] } });

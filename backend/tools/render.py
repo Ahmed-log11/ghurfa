@@ -56,6 +56,11 @@ MIN_DEPTH_CM = 30           # closer than this to the camera: not in the photo
 # front of this camera.) A big piece in front of the camera stays, however much of the photo it covers:
 # a bed seen from its foot, with its nightstands either side, must show with them.
 PHOTOGRAPHER_MARGIN_CM = 20.0
+# A tall piece (a wardrobe) this close to the phone stands right beside the photographer: in a real photo the
+# photographer steps in front of it, so it is left out (drawn, it was a wood panel over half the photo).
+BESIDE_PHOTOGRAPHER_CM = 100.0
+TALL_CM = 120.0
+WALL_TOUCH_CM = 10.0        # a piece's back this close to a wall stands against it
 LENS_TIE_PX = 0.5           # wall corners: a gentle pull towards the typical lens, only wins a tie
 CAMERA_MARGIN_CM = 60       # wall corners: the phone may stand a little outside the room (a doorway)
 FLAT_CM = 5                 # rugs and prayer mats: drawn first, under everything
@@ -297,6 +302,36 @@ def _at_photographer(cam: Camera, item: Item) -> bool:
             and abs(across) <= item.d_cm / 2 + PHOTOGRAPHER_MARGIN_CM)
 
 
+def beside_photographer(cam: Camera, item: Item, base_cm: float = 0.0) -> bool:
+    """A tall piece (not the bed) with a corner nearer the phone than BESIDE_PHOTOGRAPHER_CM: not in this photo."""
+    if item.category == "bed" or item.h_cm < TALL_CM:
+        return False
+    P = np.array([(x, y, z) for x, y in _corners(item) for z in (base_cm, base_cm + item.h_cm)])
+    _, _, depth = cam.project(P)
+    seen = depth[depth >= MIN_DEPTH_CM]
+    return seen.size > 0 and float(seen.min()) < BESIDE_PHOTOGRAPHER_CM
+
+
+def left_out(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],
+             corners: list[tuple[float, float]] | None = None) -> list[int]:
+    """Indexes (in items) of placed pieces a photo of `wall` leaves out because they stand where the
+    photographer is or right beside them. Saved with the render, so its product dots and the walk-inside 3D
+    skip them too."""
+    cam = camera(wall, room, image_size, corners)
+    base = stand_heights(room, items)
+    return [i for i, it in enumerate(items)
+            if it.is_placed and (_at_photographer(cam, it) or beside_photographer(cam, it, base[i]))]
+
+
+def against_wall(item: Item, room: RoomInfo) -> bool:
+    """The piece's back (a bed's headboard, a wardrobe's back) is within WALL_TOUCH_CM of one wall."""
+    back = _corners(item)[:2]                 # the two corners on its back side (-y in its own frame)
+    for coord, wall_at in ((0, 0.0), (0, room.width_cm), (1, 0.0), (1, room.length_cm)):
+        if all(abs(c[coord] - wall_at) <= WALL_TOUCH_CM for c in back):
+            return True
+    return False
+
+
 def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],
                   corners: list[tuple[float, float]] | None = None) -> list[ItemBox]:
     """Boxes of all placed items that show up in a photo of `wall`.
@@ -323,8 +358,8 @@ def project_items(room: RoomInfo, items: list[Item], wall: Wall, image_size: tup
         if x2 - x1 < 4 or y2 - y1 < 4:      # outside the photo or too small to draw
             continue
         _, _, centre = cam.project(np.array([[item.x_cm, item.y_cm, 0.0]]))
-        if _at_photographer(cam, item):
-            continue                         # where the photographer stood: not in this photo
+        if _at_photographer(cam, item) or beside_photographer(cam, item, base[i]):
+            continue                         # where the photographer stood, or right beside them: not in this photo
         out.append(ItemBox(i, item, (x1, y1, x2, y2), float(centre[0]), base[i]))
     return sorted(out, key=lambda b: (b.item.h_cm > FLAT_CM, -b.depth_cm))
 
@@ -391,7 +426,7 @@ def _where(box: tuple[int, int, int, int], size: tuple[int, int]) -> str:
     return ["far left", "left", "centre", "right", "far right"][min(4, int(x * 5))]
 
 
-def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
+def facing(cam: "Camera", item: Item, base_cm: float = 0.0, room: RoomInfo | None = None) -> str:
     """Which way a piece faces in the photo, in words, from its rotation and the camera.
     The front of a piece (a bed's foot, a wardrobe's doors) is +y in its own frame, turned by rotation_deg:
     we move 60 cm from its middle towards its front and see where that point goes in the photo."""
@@ -411,7 +446,11 @@ def facing(cam: "Camera", item: Item, base_cm: float = 0.0) -> str:
         side, head = "seen from its side, its front points to the right of the photo", "headboard on the left"
     else:
         side, head = "seen from its side, its front points to the left of the photo", "headboard on the right"
-    return f"{side}, {head}" if item.category == "bed" else side
+    words = f"{side}, {head}" if item.category == "bed" else side
+    if room is not None and against_wall(item, room):
+        words += (", its headboard flat against the wall, touching it" if item.category == "bed" else
+                  ", its back flat against the wall it stands by, touching it with no gap (never out in the room)")
+    return words
 
 
 # A bed from the store often comes as a bare frame and mattress (or a 3D model of one): in the photo it is
@@ -451,7 +490,8 @@ def render_prompt(boxes: list[ItemBox], names: dict[str, str], size: tuple[int, 
         "Light the furniture with the room's own light: same brightness, colour temperature and soft "
         "shadows as the walls and floor around it. It must not look brighter or cleaner than the room, "
         "like a studio photo pasted in.",
-        "Furniture that touches the back wall must stay touching it, with a soft shadow where it meets the wall.",
+        "Furniture that touches a wall must stay touching it, with a soft shadow where it meets the wall: a "
+        "wardrobe against a wall stands flat against it, it never stands out in the room.",
         KEEP_LOOK,
         "Do NOT change the furniture's shape, size, position or viewing angle: keep exactly where each piece "
         "is and how it is turned, as in image 1, even if it is seen from the side. Do not rotate a bed to face "

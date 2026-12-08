@@ -44,6 +44,7 @@ function spots(cam: RenderCamera, room: Room, products: Map<string, Product>): S
     if (it.x_cm == null || it.y_cm == null) return;
     const product = products.get(it.product_id);
     if (!product?.url || it.category === 'rug') return;        // a rug's middle is under the bed
+    if (cam.hidden?.includes(k)) return;                        // left out of this photo (beside the photographer)
     const P = [it.x_cm!, it.y_cm!, standCm(it, items) + it.h_cm / 2];
     const X = [0, 1, 2].map((r) => cam.R[r][0] * P[0] + cam.R[r][1] * P[1] + cam.R[r][2] * P[2] + cam.T[r]);
     if (X[2] < 40) return;                                      // behind or right at the camera

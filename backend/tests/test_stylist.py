@@ -143,11 +143,11 @@ def test_bedroom_plan(room):
     assert plan.budget_sar == 15000
 
 
-def test_second_wardrobe_only_in_a_large_bedroom(room):
+def test_one_wardrobe_in_every_bedroom(room):
     assert room_plan(room).need("wardrobe").max_qty == 1          # 420 x 380 = 16 m²
     data = room.model_dump(by_alias=True)
-    data["room"].update(width_cm=500, length_cm=420)                # 21 m²
-    assert room_plan(Room.model_validate(data)).need("wardrobe").max_qty == 2
+    data["room"].update(width_cm=500, length_cm=420)                # 21 m²: still one
+    assert room_plan(Room.model_validate(data)).need("wardrobe").max_qty == 1
     two = GOOD + [{"product_id": "p_0002", "reason": "More storage"}]
     assert any("too many wardrobe" in p for p in check_selection(room, picks(two)).problems)
 

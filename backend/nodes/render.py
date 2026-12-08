@@ -105,7 +105,8 @@ def view_meta(room: Room, photo: Photo, img: Image.Image) -> dict:
     render of an older design is never painted onto a new one."""
     cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
     layout = [[i.product_id, i.x_cm, i.y_cm, i.rotation_deg or 0] for i in room.items if i.is_placed]
-    return {"camera": rt.camera_json(cam, img.size), "layout": layout}
+    hidden = rt.left_out(room.room, room.items, photo.wall, img.size, photo.corners)
+    return {"camera": rt.camera_json(cam, img.size), "layout": layout, "hidden": hidden}
 
 
 WALL_ORDER = ("north", "east", "south", "west")   # the 360 view turns this way
@@ -132,7 +133,7 @@ def _render_photo(room: Room, photo: Photo, img: Image.Image, renderer, checker)
                 refs.append(ref)
             photo_of.append(len(refs) + 1 if ref is not None else None)
         cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
-        facings = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
+        facings = [rt.facing(cam, b.item, b.base_cm, room.room) for b in boxes]
         for b, f in zip(boxes, facings):
             b.facing = f                       # the checker is told the same directions as the image model
         area = img.size[0] * img.size[1]
@@ -196,7 +197,7 @@ def _render_grid(room: Room, shots: list[tuple[Photo, Image.Image]], renderer, c
     for photo, img in shots:
         boxes = rt.project_items(room.room, room.items, photo.wall, img.size, photo.corners)[: rt.MAX_ITEMS_IN_PROMPT]
         cam = rt.camera(photo.wall, room.room, img.size, photo.corners)
-        turns = [rt.facing(cam, b.item, b.base_cm) for b in boxes]
+        turns = [rt.facing(cam, b.item, b.base_cm, room.room) for b in boxes]
         for b, f in zip(boxes, turns):
             b.facing = f
         numbers = []

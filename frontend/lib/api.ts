@@ -256,6 +256,9 @@ export function wallTextureUrl(id: string, wall: Wall, signal?: AbortSignal): Pr
 export type RenderCamera = {
   R: number[][]; T: number[]; f: number; cx: number; cy: number; width: number; height: number;
   layout: [string, number, number, number][] | null;
+  /** indexes in room.items of pieces this render leaves out (where the photographer stood, or a wardrobe right
+   *  beside them): no product dot and no painting on them */
+  hidden?: number[];
 };
 
 /** GET /rooms/{id}/renders/{render_id}/camera */

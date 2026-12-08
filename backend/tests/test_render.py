@@ -648,3 +648,24 @@ def test_a_cut_off_piece_is_never_drawn_twice():
     box = ItemBox(0, bed, (0, 0, 100, 100), 300.0)
     assert ONCE in render_prompt([box], {}, size=(1000, 800))
     assert ONCE in grid_prompt(["north", "east"], [[box], []], {}, [(1000, 800)] * 2, [[""]], [[None]])
+
+
+def test_wardrobe_beside_the_photographer_is_left_out():
+    """A 4 x 3.8 m bedroom: bed headboard on the east wall, wardrobe against the west wall near the north corner.
+    The east wall's photo is taken from the west wall, right beside the wardrobe: it is left out (it filled
+    half the photo), the bed is not, and both stand against their wall in the prompt."""
+    from backend.schemas.room import RoomInfo
+    room = RoomInfo.model_validate({"type": "bedroom", "width_cm": 400, "length_cm": 380, "height_cm": 280,
+                                    "qibla_deg": 0})
+    bed = Item.model_validate({"product_id": "p_0001", "category": "bed", "w_cm": 212, "d_cm": 225, "h_cm": 153,
+                               "x_cm": 287.5, "y_cm": 190, "rotation_deg": 90, "price_sar": 1, "reason": "x"})
+    wardrobe = Item.model_validate({"product_id": "p_0002", "category": "wardrobe", "w_cm": 118, "d_cm": 64,
+                                    "h_cm": 190, "x_cm": 32, "y_cm": 80, "rotation_deg": 270, "price_sar": 1,
+                                    "reason": "x"})
+    items = [bed, wardrobe]
+    shown = [b.item.category for b in rt.project_items(room, items, "east", (1024, 768))]
+    assert shown == ["bed"] and rt.left_out(room, items, "east", (1024, 768)) == [1]
+    assert "wardrobe" in [b.item.category for b in rt.project_items(room, items, "north", (1024, 768))]
+    assert rt.against_wall(bed, room) and rt.against_wall(wardrobe, room)
+    cam = rt.camera("east", room, (1024, 768), None)
+    assert "headboard flat against the wall" in rt.facing(cam, bed, 0.0, room)

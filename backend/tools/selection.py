@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from backend.schemas.room import PRODUCT_ID_PATTERN, Category, Item, Room, StyleDNA
 from backend.tools.catalog import Catalog, Product, get_catalog
 from backend.tools.matching import (
-    TONE_GAP, bed_min_width, catalog_embeddings, current_room, is_ceiling_light, match, rug_too_small, score_set,
+    TONE_GAP, bed_min_width, catalog_embeddings, current_room, is_ceiling_light, match, rug_too_big, rug_too_small, score_set,
     taste_score, to_item, tone_check, tone_distance,
 )
 from backend.tools.registry import ToolInputError, tool
@@ -30,7 +30,6 @@ from backend.tools.solver.stylist_api import product_fits, size_limits, try_prod
 REASON_MAX = 160
 MAX_FIT_CHECKS = 3  # try_product re-solves the room (seconds each)
 
-LARGE_ROOM_CM2 = 200_000  # 20 m²: below this a bedroom gets one wardrobe at most
 STUDY_WORDS = {"study", "work", "desk", "office"}
 TV_WORDS = {"tv", "television"}
 STORAGE_WORDS = {"storage", "closet", "clothes", "organised", "organized"}
@@ -82,8 +81,8 @@ def room_plan(room: Room) -> RoomPlan:
     words = _flags(room)
     # (category, min, max, target, required)
     if room.room.type == "bedroom":
-        large = room.room.width_cm * room.room.length_cm >= LARGE_ROOM_CM2
-        base = [("bed", 1, 1, 1, True), ("wardrobe", 1, 2 if large else 1, 1, True), ("nightstand", 0, 2, 2, False),
+        # One wardrobe in every bedroom (Basma): two looked wrong in the demo room.
+        base = [("bed", 1, 1, 1, True), ("wardrobe", 1, 1, 1, True), ("nightstand", 0, 2, 2, False),
                 ("rug", 0, 1, 1, False), ("lighting", 0, 2, 1, False), ("decor", 0, 3, 1, False)]
         if words & STUDY_WORDS:
             base += [("desk", 1, 1, 1, False), ("desk_chair", 1, 1, 1, False)]
@@ -180,6 +179,8 @@ def check_selection(room: Room, picks: list[Pick], catalog: Catalog | None = Non
             problems.append(f"{p.product_id}: too big for this room")
         if p.category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
             problems.append(f"{p.product_id}: rug too small for this room (a runner or mat)")
+        if p.category == "rug" and rug_too_big(room, p.width_cm, p.depth_cm):
+            problems.append(f"{p.product_id}: rug too big for this bedroom (it would cover the whole floor)")
         if is_ceiling_light(p):
             problems.append(f"{p.product_id}: a ceiling light; pick a floor or table lamp")
         if p.category == "bed" and (mw := bed_min_width(room)) and min(p.width_cm, p.depth_cm) < mw:

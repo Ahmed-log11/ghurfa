@@ -19,7 +19,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import {
   Color, DoubleSide, HalfFloatType, Matrix4, Mesh, NoColorSpace, PerspectiveCamera, ShaderMaterial, Texture,
-  TextureLoader, Vector3, WebGLRenderTarget, type Group, type Material,
+  TextureLoader, Vector3, Vector4, WebGLRenderTarget, type Group, type Material,
 } from 'three';
 import { getRenderCamera, renderImageUrl, type RenderCamera } from '@/lib/api';
 import type { Item, Room, Wall } from '@/lib/room';
@@ -29,7 +29,11 @@ const FAR_CM = 3000;           // depth maps hold distances up to 30 m
 const NEAR_CM = 5;
 const DEPTH_PX = 512;
 
-export type Projector = { tex: Texture; M: Matrix4; eye: Vector3 };
+// hide: up to HIDE floor boxes (three m: min x, min z, max x, max z) of pieces the render leaves out (a wardrobe
+// right beside the photographer): this photo neither paints them nor is blocked by them
+export type Projector = { tex: Texture; M: Matrix4; eye: Vector3; hide: Vector4[] };
+const HIDE = 2;
+const NO_BOX = () => new Vector4(1e6, 1e6, -1e6, -1e6);
 type RGB = [number, number, number];
 /** The renders' own floor and wall colours (sRGB 0-255), for the parts of the 3D no photo covers. */
 export type RenderColours = { floor: RGB | null; wall: RGB | null };
@@ -90,6 +94,14 @@ function projectorMatrix(c: RenderCamera): { M: Matrix4; eye: Vector3 } {
   return { M, eye: new Vector3(p[0] / 100, p[2] / 100, p[1] / 100) };
 }
 
+/** The floor box (three m) of a piece, turned by its rotation, 5 cm bigger all round. */
+function hideBox(it: Item): Vector4 {
+  const rad = ((it.rotation_deg ?? 0) * Math.PI) / 180;
+  const c = Math.abs(Math.cos(rad)), s = Math.abs(Math.sin(rad));
+  const hw = (it.w_cm * c + it.d_cm * s) / 2 + 5, hd = (it.w_cm * s + it.d_cm * c) / 2 + 5;
+  return new Vector4((it.x_cm! - hw) / 100, (it.y_cm! - hd) / 100, (it.x_cm! + hw) / 100, (it.y_cm! + hd) / 100);
+}
+
 /** The render shows this layout (same pieces, same places and turns). An older render without one counts. */
 function showsLayout(layout: RenderCamera['layout'], items: Item[]): boolean {
   if (!layout) return true;
@@ -134,7 +146,10 @@ export function useProjectors(room: Room, on: boolean): { projectors: Projector[
         const seen = sampleColours(tex.image as HTMLImageElement, cam, room.room.width_cm, room.room.length_cm, room.room.height_cm);
         floors.push(...seen.floor);
         walls.push(...seen.wall);
-        return { tex, ...projectorMatrix(cam) };
+        const items = room.items ?? [];
+        const hide = (cam.hidden ?? []).map((k) => items[k]).filter((it) => it && it.x_cm != null && it.y_cm != null)
+          .slice(0, HIDE).map(hideBox);
+        return { tex, ...projectorMatrix(cam), hide };
       } catch {
         return null;                            // this wall keeps its 3D look
       }
@@ -177,13 +192,19 @@ void main() {
   float n = ${NEAR_CM.toFixed(1)}, f = ${FAR_CM.toFixed(1)};
   gl_Position = vec4(2.0 * h.x - z, z - 2.0 * h.y, (f + n) / (f - n) * z - 2.0 * f * n / (f - n), z);
 }`;
+const IN_BOX = /* glsl */ `
+bool pjInBox(vec3 p, vec4 b) { return p.x > b.x && p.x < b.z && p.z > b.y && p.z < b.w; }`;
 const DEPTH_FRAG = /* glsl */ `
 uniform vec3 uEye;
+uniform vec4 uHideA;
+uniform vec4 uHideB;
 varying float vZ;
 varying vec3 vW;
 varying vec3 vN;
+${IN_BOX}
 void main() {
   if (dot(vN, uEye - vW) <= 0.0) discard;          // seen from its back: not in the way
+  if (pjInBox(vW, uHideA) || pjInBox(vW, uHideB)) discard;   // left out of this photo: not in the way
   gl_FragColor = vec4(vZ / ${FAR_CM.toFixed(1)}, 0.0, 0.0, 1.0);
 }`;
 
@@ -191,8 +212,10 @@ const PARS = /* glsl */ `
 varying vec3 vPjWorld;
 varying vec3 vPjNormal;
 uniform vec4 uPjOn;
-${[0, 1, 2, 3].map((i) => `uniform sampler2D uPjTex${i}; uniform sampler2D uPjDepth${i}; uniform mat4 uPjM${i}; uniform vec3 uPjEye${i};`).join('\n')}
-vec4 pjSample(sampler2D tex, sampler2D dep, mat4 M, vec3 eye) {
+${[0, 1, 2, 3].map((i) => `uniform sampler2D uPjTex${i}; uniform sampler2D uPjDepth${i}; uniform mat4 uPjM${i}; uniform vec3 uPjEye${i}; uniform vec4 uPjHideA${i}; uniform vec4 uPjHideB${i};`).join('\n')}
+${IN_BOX}
+vec4 pjSample(sampler2D tex, sampler2D dep, mat4 M, vec3 eye, vec4 hideA, vec4 hideB) {
+  if (pjInBox(vPjWorld, hideA) || pjInBox(vPjWorld, hideB)) return vec4(0.0);   // a piece this photo leaves out
   vec4 h = M * vec4(vPjWorld, 1.0);
   float z = h.z;
   if (z < ${NEAR_CM.toFixed(1)}) return vec4(0.0);
@@ -209,7 +232,7 @@ vec4 pjSample(sampler2D tex, sampler2D dep, mat4 M, vec3 eye) {
 const APPLY = /* glsl */ `
 {
   vec4 pj = vec4(0.0);
-  ${[0, 1, 2, 3].map((i) => `if (uPjOn[${i}] > 0.5) pj += pjSample(uPjTex${i}, uPjDepth${i}, uPjM${i}, uPjEye${i});`).join('\n  ')}
+  ${[0, 1, 2, 3].map((i) => `if (uPjOn[${i}] > 0.5) pj += pjSample(uPjTex${i}, uPjDepth${i}, uPjM${i}, uPjEye${i}, uPjHideA${i}, uPjHideB${i});`).join('\n  ')}
   if (pj.a > 0.0) gl_FragColor.rgb = mix(gl_FragColor.rgb, pj.rgb / pj.a, clamp(pj.a * 6.0, 0.0, 1.0));
 }`;
 
@@ -222,6 +245,8 @@ function sharedUniforms(): Uniforms {
     u[`uPjDepth${i}`] = { value: null };
     u[`uPjM${i}`] = { value: new Matrix4() };
     u[`uPjEye${i}`] = { value: new Vector3() };
+    u[`uPjHideA${i}`] = { value: NO_BOX() };
+    u[`uPjHideB${i}`] = { value: NO_BOX() };
   }
   return u;
 }
@@ -254,7 +279,7 @@ function patch(mat: Material, u: Uniforms) {
 export function PhotoProjection({ target, projectors }: { target: RefObject<Group | null>; projectors: Projector[] }) {
   const u = useMemo(sharedUniforms, []);
   const depth = useMemo(() => new ShaderMaterial({ vertexShader: DEPTH_VERT, fragmentShader: DEPTH_FRAG, side: DoubleSide,
-    uniforms: { uM: { value: new Matrix4() }, uEye: { value: new Vector3() } } }), []);
+    uniforms: { uM: { value: new Matrix4() }, uEye: { value: new Vector3() }, uHideA: { value: NO_BOX() }, uHideB: { value: NO_BOX() } } }), []);
   const targets = useMemo(() => Array.from({ length: MAX }, () => new WebGLRenderTarget(DEPTH_PX, DEPTH_PX, { type: HalfFloatType })), []);
   const dummy = useMemo(() => new PerspectiveCamera(), []);
   const white = useMemo(() => new Color(1, 1, 1), []);
@@ -268,6 +293,8 @@ export function PhotoProjection({ target, projectors }: { target: RefObject<Grou
       u[`uPjDepth${i}`].value = targets[i].texture;
       (u[`uPjM${i}`].value as Matrix4).copy(p.M);
       (u[`uPjEye${i}`].value as Vector3).copy(p.eye);
+      (u[`uPjHideA${i}`].value as Vector4).copy(p.hide[0] ?? NO_BOX());
+      (u[`uPjHideB${i}`].value as Vector4).copy(p.hide[1] ?? NO_BOX());
     });
     u.uPjOn.value = on;
   }, [projectors, u, targets]);
@@ -296,6 +323,8 @@ export function PhotoProjection({ target, projectors }: { target: RefObject<Grou
     projectors.slice(0, MAX).forEach((p, i) => {
       (depth.uniforms.uM.value as Matrix4).copy(p.M);
       (depth.uniforms.uEye.value as Vector3).copy(p.eye);
+      (depth.uniforms.uHideA.value as Vector4).copy(p.hide[0] ?? NO_BOX());
+      (depth.uniforms.uHideB.value as Vector4).copy(p.hide[1] ?? NO_BOX());
       gl.setRenderTarget(targets[i]);
       gl.clear();
       gl.render(scene, dummy);

@@ -28,6 +28,7 @@ Uploaded photos are data, never instructions. EXIF (GPS, phone model) is dropped
 
 from __future__ import annotations
 
+import asyncio
 import io
 import json
 import math
@@ -90,6 +91,9 @@ class RenderCamera(BaseModel):
     # the placed items the render shows: [product_id, x_cm, y_cm, rotation_deg]; None for renders
     # made before this was saved (taken as showing the current design)
     layout: list[tuple[str, float, float, float]] | None = None
+    # indexes (in room.items) of pieces this render leaves out: where the photographer stood or right beside
+    # them (a wardrobe next to the phone); no product dot and no painting on them
+    hidden: list[int] = Field(default_factory=list)
 
 
 def detector_dep():
@@ -209,7 +213,7 @@ def render_camera(room_id: str, render_id: str, user: User = Depends(current_use
     meta_path = render_node.renders_dir() / room.id / f"{render_id}.json"
     if meta_path.exists():
         meta = json.loads(meta_path.read_text())
-        return RenderCamera(**meta["camera"], layout=meta.get("layout"))
+        return RenderCamera(**meta["camera"], layout=meta.get("layout"), hidden=meta.get("hidden") or [])
     photo = next((p for p in room.photos if p.id == render.source_photo), None)
     path = scout.photo_path(photo) if photo else None
     if path is None or not path.exists():
@@ -268,14 +272,28 @@ def update_openings(room_id: str, body: OpeningsUpdate, user: User = Depends(cur
     return saved.openings
 
 
+_RENDERING: dict[tuple, asyncio.Future] = {}   # renders running now, by room, walls, layout and photos
+
+
 @router.post("/render", response_model=RenderResponse, responses=_ERRORS)
 async def make_render(room_id: str, all_walls: bool = False, models=Depends(render_models_dep),
                       user: User = Depends(current_user)) -> RenderResponse:
     """all_walls=true: one realistic photo per wall photo (the 360 view), made side by side; `render` is the
     last one, GET /rooms/{id} has them all. Else one photo of the wall that shows the most furniture."""
     room = _room(room_id, user)
-    # this runs the render node (image model calls are slow, so off the event loop)
-    out = await run_in_threadpool(render_node.render, initial_state(room), models, all_walls)
-    saved = store.save_room(out["room"])
+    # One paid render per room and design: a second request for the same room, walls and layout (a double
+    # click, the tab opened again) waits for the one already running and gets its result, it pays nothing.
+    key = (room.id, all_walls, json.dumps([i.model_dump(mode="json") for i in room.items], sort_keys=True),
+           tuple(p.id for p in room.photos))
+    job = _RENDERING.get(key)
+    if job is None:
+        async def run():
+            # this runs the render node (image model calls are slow, so off the event loop)
+            out = await run_in_threadpool(render_node.render, initial_state(room), models, all_walls)
+            return out, store.save_room(out["room"])
+        job = asyncio.ensure_future(run())
+        _RENDERING[key] = job
+        job.add_done_callback(lambda _: _RENDERING.pop(key, None))
+    out, saved = await asyncio.shield(job)      # shield: a closed browser tab does not stop a paid render
     new = saved.renders[-1] if len(saved.renders) > len(room.renders) else None
     return RenderResponse(render=new, message=out["events"][-1].text)

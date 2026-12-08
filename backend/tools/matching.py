@@ -166,6 +166,9 @@ FILTERS = ("room_type", "fits", "price", "seats", "excluded", "unverified")
 # A rug must suit the room, not just fit in it: no runners or mats in place of a room rug.
 RUG_MIN_SIDE_CM = 140      # shorter side
 RUG_MIN_FLOOR_SHARE = 0.10  # of the room's floor area
+# Bedroom (Basma): a rug under the bed leaves floor showing around it; a 300 x 400 rug in a 4 x 3.8 m room
+# covered the whole floor, in the 3D and in the realistic photos.
+RUG_MAX_FLOOR_SHARE = 0.45
 
 
 # Bed width for who sleeps there (intake.users: "me", "couple", "kids", "guests", comma-joined).
@@ -193,6 +196,12 @@ def is_ceiling_light(p: Product) -> bool:
 def rug_too_small(room: Room, width_cm: float, depth_cm: float) -> bool:
     floor = room.room.width_cm * room.room.length_cm
     return min(width_cm, depth_cm) < RUG_MIN_SIDE_CM or width_cm * depth_cm < RUG_MIN_FLOOR_SHARE * floor
+
+
+def rug_too_big(room: Room, width_cm: float, depth_cm: float) -> bool:
+    """Bedroom only: a rug over RUG_MAX_FLOOR_SHARE of the floor (a majlis can take a big one)."""
+    floor = room.room.width_cm * room.room.length_cm
+    return room.room.type == "bedroom" and width_cm * depth_cm > RUG_MAX_FLOOR_SHARE * floor
 
 
 # ---------------------------------------------------------------------------
@@ -357,7 +366,8 @@ def match(
         notes.append(f"beds narrower than {min_bed:g} cm are left out for these users (counted as fits)")
     if category == "rug":
         notes.append(f"rugs shorter than {RUG_MIN_SIDE_CM} cm on a side or under "
-                     f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor are left out (counted as fits)")
+                     f"{RUG_MIN_FLOOR_SHARE:.0%} of the floor, or (bedroom) over {RUG_MAX_FLOOR_SHARE:.0%} of it, "
+                     "are left out (counted as fits)")
     if category == "lighting":
         notes.append("ceiling lights (pendants, chandeliers) are left out: only floor and table lamps "
                      "(counted as fits)")
@@ -369,7 +379,7 @@ def match(
             dropped["room_type"] += 1
         elif has_limit and not product_fits(limits, category, p.width_cm, p.depth_cm):
             dropped["fits"] += 1
-        elif category == "rug" and rug_too_small(room, p.width_cm, p.depth_cm):
+        elif category == "rug" and (rug_too_small(room, p.width_cm, p.depth_cm) or rug_too_big(room, p.width_cm, p.depth_cm)):
             dropped["fits"] += 1
         elif is_ceiling_light(p):
             dropped["fits"] += 1

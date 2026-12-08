@@ -168,9 +168,10 @@ PLAIN_COLOURS = {"bed": (184, 146, 110), "wardrobe": (230, 222, 204), "nightstan
 
 
 def fallback_box(image_path: Path | None, out_path: Path, w_cm: float, d_cm: float, h_cm: float,
-                 colour: tuple[int, int, int] = (180, 170, 155)) -> Path:
+                 colour: tuple[int, int, int] = (180, 170, 155), photo_on_top: bool = False) -> Path:
     """A simple stand-in: right size, photo on the front, the photo's average colour on the other sides.
-    image_path None: no photo could be had, so the whole box is `colour`. Size and place stay exact."""
+    image_path None: no photo could be had, so the whole box is `colour`. Size and place stay exact.
+    photo_on_top: the photo on the top too (rugs: the side you see, their pattern instead of one flat colour)."""
     w, d, h = w_cm / 100, d_cm / 100, h_cm / 100            # metres
 
     #this builds one texture: the product photo on the left, a strip of its average colour on the right
@@ -205,7 +206,7 @@ def fallback_box(image_path: Path | None, out_path: Path, w_cm: float, d_cm: flo
         start = len(vertices)
         vertices += corners
         faces += [[start, start + 1, start + 2], [start, start + 2, start + 3]]
-        if i == 0:
+        if i == 0 or (i == 4 and photo_on_top):
             uv += [(0, 0), (photo_u, 0), (photo_u, 1), (0, 1)]
         else:
             uv += [(strip_u, 0.5)] * 4
@@ -371,8 +372,10 @@ def make_box(row: dict, trellis_tried: bool = False) -> Path:
         photo = photos["box"] if photos else product_photo(row)
     except Exception:                       # the store refused the photo: a plain box, same size and place
         photo = None
-    fallback_box(photo, final, w, d, h, PLAIN_COLOURS.get(row.get("category", ""), (180, 170, 155)))
-    (MODELS_DIR / f"{pid}.box").write_text("tried" if trellis_tried else "")
+    flat = row.get("category") in NO_TRELLIS
+    fallback_box(photo, final, w, d, h, PLAIN_COLOURS.get(row.get("category", ""), (180, 170, 155)), photo_on_top=flat)
+    # "top": a flat piece's box with its photo on top (older rug boxes without it are made again, see model_for)
+    (MODELS_DIR / f"{pid}.box").write_text("tried" if trellis_tried else ("top" if flat else ""))
     return final
 
 
@@ -420,6 +423,8 @@ def model_for(row: dict, use_trellis: bool = True) -> tuple[Path, str]:
 
     # 1. this reuses a model made before, so we never pay twice for the same product
     kind = model_kind(pid)
+    if kind == "box" and row.get("category") in NO_TRELLIS and (MODELS_DIR / f"{pid}.box").read_text() != "top":
+        return make_box(row), "box"           # an older rug box (one flat colour on top): made again, free
     if kind:
         return final, kind
 
