@@ -306,9 +306,11 @@ def _at_photographer(cam: Camera, item: Item) -> bool:
 
 
 def beside_photographer(cam: Camera, item: Item, base_cm: float = 0.0) -> bool:
-    """Not in this photo: a piece partly behind the lens or nearer than TOO_CLOSE_CM (any piece but rugs), or a
-    tall one (not the bed) nearer than BESIDE_PHOTOGRAPHER_CM."""
-    if item.h_cm <= FLAT_CM:
+    """Not in this photo: a piece partly behind the lens or nearer than TOO_CLOSE_CM, or a tall one nearer than
+    BESIDE_PHOTOGRAPHER_CM. Never the bed or a rug: the bed is the room's main piece (its foot often comes close
+    to the phone in the view of its headboard wall, and leaving it out left two nightstands with no bed), and
+    a rug lies flat under it; only _at_photographer leaves those out."""
+    if item.h_cm <= FLAT_CM or item.category == "bed":
         return False
     P = np.array([(x, y, z) for x, y in _corners(item) for z in (base_cm, base_cm + item.h_cm)])
     _, _, depth = cam.project(P)
@@ -317,7 +319,7 @@ def beside_photographer(cam: Camera, item: Item, base_cm: float = 0.0) -> bool:
         return False                          # all of it behind the phone: project_items leaves it out anyway
     if seen.size < depth.size or float(seen.min()) < TOO_CLOSE_CM:
         return True
-    return item.category != "bed" and item.h_cm >= TALL_CM and float(seen.min()) < BESIDE_PHOTOGRAPHER_CM
+    return item.h_cm >= TALL_CM and float(seen.min()) < BESIDE_PHOTOGRAPHER_CM
 
 
 def left_out(room: RoomInfo, items: list[Item], wall: Wall, image_size: tuple[int, int],

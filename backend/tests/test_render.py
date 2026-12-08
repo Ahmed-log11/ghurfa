@@ -669,6 +669,11 @@ def test_wardrobe_beside_the_photographer_is_left_out():
     assert rt.against_wall(bed, room) and rt.against_wall(wardrobe, room)
     cam = rt.camera("east", room, (1024, 768), None)
     assert "headboard flat against the wall" in rt.facing(cam, bed, 0.0, room)
+    # the bed stays even when its foot comes right up to the phone (only standing on it leaves it out)
+    near = bed.model_copy(update={"x_cm": 130.0})
+    for cam_wall in ("east", "north", "south"):
+        c = rt.camera(cam_wall, room, (1024, 768), None)
+        assert not rt.beside_photographer(c, near)
 
 
 def test_grey_share_spots_a_wall_painted_as_an_empty_square():
