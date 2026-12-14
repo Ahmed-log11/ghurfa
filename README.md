@@ -97,7 +97,7 @@ Every step is a node in one **LangGraph** graph, and all nodes share one **Room 
 | --- | --- |
 | **Ahmed Alluqmani** ([@Ahmed-log11](https://github.com/Ahmed-log11)) | LangGraph architecture, backend and API, taste input (palettes, inspiration, Style DNA), guardrails, code review of every pull request |
 | **Basma Almuntaser** ([@Basmaalmuntaser](https://github.com/Basmaalmuntaser)) | Vision: YOLO opening detection, room scout node, photoreal render, product-to-3D pipeline |
-| **Shaden** ([@ShadenAlrshoud](https://github.com/ShadenAlrshoud)) | Products: CLIP product matching, Stylist agent, budget |
+| **Shaden Alrshoud** ([@ShadenAlrshoud](https://github.com/ShadenAlrshoud)) | Products: CLIP product matching, Stylist agent, budget |
 | **Raghad Alqahtani** ([@RaghadQi1](https://github.com/RaghadQi1)) | Space: layout solver and design rules, Coordinator agent, catalog quality |
 
 All four of us collected the catalog, photographed rooms, ran user tests and designed the screens together. Each member's full scope is in [`docs/team/`](docs/team).
