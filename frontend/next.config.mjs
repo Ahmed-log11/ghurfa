@@ -7,6 +7,16 @@ const withNextIntl = createNextIntlPlugin('./i18n/request.ts');
 const nextConfig = {
   reactStrictMode: true,
   transpilePackages: ['three'],
+  // Short shareable link to the demo video.
+  async redirects() {
+    return [
+      {
+        source: '/demo',
+        destination: 'https://drive.google.com/file/d/1DUOjPoqMQVKMTTHNIhVF8Da_8Sas-8aY/view',
+        permanent: false,
+      },
+    ];
+  },
 };
 
 export default withNextIntl(nextConfig);
